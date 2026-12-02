@@ -1,0 +1,20 @@
+[
+  {
+    "step_title": "Advanced DNS deinstallieren",
+    "items": [
+      {
+        "desc": "Die DNS-Einträge bei Ihrem Anbieter bleiben, wie sie sind, werden aber nicht mehr aktualisiert."
+      },
+      {
+        "type": "multiselect",
+        "subitems": [
+          {
+            "key": "wizard_delete_data",
+            "desc": "Konfiguration und gespeicherte API-Schlüssel von Advanced DNS löschen",
+            "defaultValue": true
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Advanced DNS needs the Python 3 that DSM 7 ships (3.8 or newer).
+if ! /usr/bin/python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
+  msg="Advanced DNS needs Python 3.8 or newer at /usr/bin/python3 (part of DSM 7)."
+  [ -n "${SYNOPKG_TEMP_LOGFILE}" ] && echo "$msg" >"${SYNOPKG_TEMP_LOGFILE}"
+  echo "$msg"
+  exit 1
+fi
+exit 0

@@ -1,0 +1,58 @@
+#!/bin/sh
+# DSM service control for the Advanced DNS update service.
+
+PKG_NAME="${SYNOPKG_PKGNAME:-AdvancedDNS}"
+PKG_TARGET="${SYNOPKG_PKGDEST:-/var/packages/${PKG_NAME}/target}"
+PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/${PKG_NAME}/var}"
+BIN="${PKG_TARGET}/bin/advanced-dns"
+PIDFILE="${PKG_VAR}/service.pid"
+
+# service_pids: pids of running service processes of this package, found
+# through the pid file and, should it be missing, through /proc.
+service_pids() {
+  if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+    cat "$PIDFILE"
+  fi
+  for d in /proc/[0-9]*; do
+    cmd="$(tr '\0' ' ' <"$d/cmdline" 2>/dev/null)"
+    case "$cmd" in
+      *"/${PKG_NAME}/bin/advanced-dns service"* | *"/${PKG_NAME}/target/bin/advanced-dns service"*)
+        echo "${d#/proc/}"
+        ;;
+    esac
+  done | sort -u
+}
+
+is_running() {
+  [ -n "$(service_pids)" ]
+}
+
+case "$1" in
+  start)
+    is_running && exit 0
+    setsid "$BIN" service </dev/null >/dev/null 2>&1 &
+    exit 0
+    ;;
+  stop)
+    pids="$(service_pids)"
+    if [ -n "$pids" ]; then
+      kill $pids 2>/dev/null
+      i=0
+      while is_running && [ "$i" -lt 15 ]; do
+        sleep 1
+        i=$((i + 1))
+      done
+      pids="$(service_pids)"
+      [ -n "$pids" ] && kill -9 $pids 2>/dev/null
+    fi
+    rm -f "$PIDFILE"
+    exit 0
+    ;;
+  status)
+    is_running && exit 0
+    exit 3
+    ;;
+  *)
+    exit 0
+    ;;
+esac

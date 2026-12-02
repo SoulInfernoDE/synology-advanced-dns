@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Unit and integration tests for Advanced DNS (standard library only).
+
+  python3 -m unittest discover -s tests -v
+
+The integration tests start tests/mock_server.py on a free port (IPv4 and
+IPv6 loopback) and run the real engine against it with a temporary data
+directory. Nothing leaves the machine.
+"""
+
+import ipaddress
+import json
+import os
+import shutil
+import socket
+import sys
+import tempfile
+import unittest
+import atexit
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "src", "lib"))
+sys.path.insert(0, HERE)
+
+TMP = tempfile.mkdtemp(prefix="advdns-test-")
+atexit.register(shutil.rmtree, TMP, True)
+os.environ["ADVDNS_VAR"] = TMP
+os.environ["ADVDNS_PKG"] = "AdvancedDNS-test"
+
+from advdns import engine, log, netinfo, paths, store  # noqa: E402
+import mock_server  # noqa: E402
+
+NAS6 = "2a02:8108:1234:5600:211:32ff:fe12:3456"
+NAS6_HEX = ipaddress.IPv6Address(NAS6).exploded.replace(":", "")
+TEMP6_HEX = ipaddress.IPv6Address("2a02:8108:1234:5600:aaaa:bbbb:cccc:dddd").exploded.replace(":", "")
+DOCKER6_HEX = ipaddress.IPv6Address("2a02:8108:1234:5601::2").exploded.replace(":", "")
+ULA_HEX = ipaddress.IPv6Address("fd00::211:32ff:fe12:3456").exploded.replace(":", "")
+LL_HEX = ipaddress.IPv6Address("fe80::211:32ff:fe12:3456").exploded.replace(":", "")
+
+IF_INET6 = """00000000000000000000000000000001 01 80 10 80       lo
+%s 02 40 00 00     eth0
+%s 02 40 00 01     eth0
+%s 05 40 00 80  docker0
+%s 02 40 00 00     eth0
+%s 02 40 20 80     eth0
+""" % (NAS6_HEX, TEMP6_HEX, DOCKER6_HEX, ULA_HEX, LL_HEX)
+
+ROUTE6 = "%s 00 %s 00 fe80000000000000000000000000000100000400 00000000 00000000 00000003 eth0\n" % (
+    "0" * 32, "0" * 32)
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+class NetinfoTests(unittest.TestCase):
+    def setUp(self):
+        f = os.path.join(TMP, "if_inet6_unit")
+        with open(f, "w") as fh:
+            fh.write(IF_INET6)
+        self.addrs = netinfo.read_if_inet6(f)
+
+    def test_parse(self):
+        self.assertEqual(len(self.addrs), 6)
+        self.assertEqual(str(self.addrs[1]["addr"]), NAS6)
+        self.assertEqual(self.addrs[1]["iface"], "eth0")
+
+    def test_pick_skips_temporary_docker_ula_linklocal(self):
+        addr, why = netinfo.pick_ipv6(self.addrs, routes={"eth0"})
+        self.assertEqual((addr, why), (NAS6, "ok"))
+
+    def test_pick_iface(self):
+        addr, why = netinfo.pick_ipv6(self.addrs, "iface", "docker0")
+        self.assertEqual(addr, "2a02:8108:1234:5601::2")
+        self.assertEqual(netinfo.pick_ipv6(self.addrs, "iface", "eth9")[1], "no_ipv6_on_iface")
+
+    def test_pick_iid(self):
+        addr, _ = netinfo.pick_ipv6(self.addrs, iid="::1234:5678:9abc:def0")
+        self.assertEqual(addr, "2a02:8108:1234:5600:1234:5678:9abc:def0")
+        self.assertIsNone(netinfo.parse_iid("2a02::1"))  # more than 64 bits
+        self.assertIsNone(netinfo.parse_iid("nonsense"))
+
+    def test_pick_none(self):
+        self.assertEqual(netinfo.pick_ipv6([]), (None, "no_global_ipv6"))
+
+    def test_prefer_published(self):
+        other = dict(self.addrs[1], addr=ipaddress.IPv6Address("2a02:8108:1234:5600::5"), flags=0x80)
+        addr, _ = netinfo.pick_ipv6(self.addrs + [other], prefer="2a02:8108:1234:5600::5")
+        self.assertEqual(addr, "2a02:8108:1234:5600::5")
+
+    def test_classify(self):
+        c = netinfo.classify_ipv4
+        pub = {"addr": "80.187.10.20", "agree": True}
+        self.assertEqual(c("auto", pub, {"ok": True, "wan": "", "status": "Connected"}, True),
+                         ("unreachable", "router_no_ipv4"))
+        self.assertEqual(c("auto", pub, {"ok": True, "wan": "192.0.0.2", "status": "Connected"}, True),
+                         ("unreachable", "router_dslite"))
+        self.assertEqual(c("auto", pub, {"ok": True, "wan": "100.64.1.2", "status": "Connected"}, True),
+                         ("unreachable", "router_cgnat"))
+        self.assertEqual(c("auto", pub, {"ok": True, "wan": "10.0.0.2", "status": "Connected"}, True),
+                         ("unreachable", "router_cgnat"))
+        self.assertEqual(c("auto", pub, {"ok": True, "wan": "80.187.10.20", "status": "Connected"}, True),
+                         ("reachable", "router_match"))
+        self.assertEqual(c("auto", pub, {"ok": True, "wan": "80.187.10.1", "status": "Connected"}, True),
+                         ("unknown", "router_mismatch"))
+        self.assertEqual(c("auto", pub, {"ok": True, "wan": "", "status": "Disconnected"}, True),
+                         ("unknown", "router_disconnected"))
+        self.assertEqual(c("auto", pub, {"ok": False, "error": "upnp_off"}, True), ("unknown", "no_router_info"))
+        self.assertEqual(c("auto", {"addr": "100.64.3.4", "agree": True}, {}, True),
+                         ("unreachable", "outside_not_public"))
+        self.assertEqual(c("auto", {"addr": None, "agree": True}, {}, True), ("unreachable", "no_ipv4"))
+        self.assertEqual(c("auto", {"addr": None, "agree": True}, {}, False), ("unknown", "offline"))
+        self.assertEqual(c("auto", {"addr": None, "agree": False}, {}, True), ("unknown", "echo_mismatch"))
+        self.assertEqual(c("unreachable", pub, {}, True), ("unreachable", "manual"))
+        self.assertEqual(c("reachable", pub, {}, True), ("reachable", "manual"))
+        self.assertEqual(c("reachable", {"addr": "192.168.1.2", "agree": True}, {}, True),
+                         ("unknown", "no_public_ipv4"))
+
+
+class ValidationTests(unittest.TestCase):
+    def test_record(self):
+        cfg = {"accounts": [{"id": "abcdef123456", "provider": "ionos"}]}
+        r = store.validate_record({"name": "Git.Example.com.", "account": "abcdef123456"}, cfg)
+        self.assertEqual(r["name"], "git.example.com")
+        for bad in ({"name": "bad name", "account": "abcdef123456"},
+                    {"name": "a.example.com", "account": "nope"},
+                    {"name": "a.example.com", "account": "abcdef123456", "ttl": 5},
+                    {"name": "a.example.com", "account": "abcdef123456", "a": "always"},
+                    {"name": "a.example.com", "account": "abcdef123456", "ipv6_iid": "2a02::1"},
+                    {"name": "a.example.com", "account": "abcdef123456", "aaaa": False, "a": "off"}):
+            with self.assertRaises(store.ConfigError, msg=bad):
+                store.validate_record(bad, cfg)
+
+    def test_settings(self):
+        s = store.validate_settings({"interval": "120", "ipv4_echo": "https://a.example\nhttps://b.example"})
+        self.assertEqual(s["interval"], 120)
+        self.assertEqual(s["ipv4_echo"], ["https://a.example", "https://b.example"])
+        for bad in ({"interval": 5}, {"ipv4_mode": "x"}, {"ipv4_echo": ["http://plain.example"]},
+                    {"upnp_url": "https://router"}, {"ipv4_echo": ['https://x" onload=']}):
+            with self.assertRaises(store.ConfigError, msg=bad):
+                store.validate_settings(bad)
+
+
+class EngineTests(unittest.TestCase):
+    KEY = "pub.supersecretvalue123"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.port = free_port()
+        cls.srv = mock_server.serve("::", cls.port)
+        cls.base = "http://127.0.0.1:%d" % cls.port
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def mock(self, **kw):
+        req = urllib.request.Request(self.base + "/_mock", data=json.dumps(kw).encode(), method="POST")
+        return json.loads(urllib.request.urlopen(req).read())
+
+    def records(self, zone="example.com"):
+        return self.mock()["zones"][zone]
+
+    def setUp(self):
+        for f in os.listdir(TMP):
+            p = os.path.join(TMP, f)
+            shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
+        paths.init_dirs()
+        self.mock(key=self.KEY, zones={"example.com": [
+            {"id": "a1", "name": "git.example.com", "type": "A", "content": "80.187.10.20", "ttl": 60,
+             "prio": 0, "disabled": False},
+            {"id": "o1", "name": "other.example.com", "type": "A", "content": "198.51.100.1", "ttl": 3600,
+             "prio": 0, "disabled": False}], "example.org": []},
+            echo4="80.187.10.20", echo6=NAS6, wan="", wan_status="Connected", fail={}, calls=[])
+        self.if6 = os.path.join(TMP, "if_inet6")
+        with open(self.if6, "w") as f:
+            f.write(IF_INET6)
+        with open(os.path.join(TMP, "ipv6_route"), "w") as f:
+            f.write(ROUTE6)
+        store.write_json(paths.DEV, {"ionos_api": self.base + "/dns", "if_inet6": self.if6,
+                                     "ipv6_route": os.path.join(TMP, "ipv6_route"), "streak_gap": 0})
+        cfg = store.load_config()
+        cfg["settings"].update({"ipv4_echo": [self.base + "/echo/ipv4"],
+                                "ipv6_echo": ["http://[::1]:%d/echo/ipv6" % self.port],
+                                "upnp_url": self.base + "/igd/desc.xml", "notify": False})
+        cfg["accounts"] = [{"id": "acc000000001", "provider": "ionos", "name": "IONOS"}]
+        cfg["records"] = [dict(store.RECORD_DEFAULTS, id="rec000000001", account="acc000000001",
+                               name="git.example.com")]
+        store.save_config(cfg)
+        store.save_secret("acc000000001", {"api_key": self.KEY})
+
+    def set_record(self, **kw):
+        cfg = store.load_config()
+        cfg["records"][0].update(kw)
+        store.save_config(cfg)
+
+    def set_settings(self, **kw):
+        cfg = store.load_config()
+        cfg["settings"].update(kw)
+        store.save_config(cfg)
+
+    def by_type(self, name="git.example.com"):
+        out = {}
+        for r in self.records():
+            if r["name"] == name:
+                out.setdefault(r["type"], []).append(r["content"])
+        return out
+
+    def state(self, rtype):
+        return store.load_state()["records"]["rec000000001"][rtype]
+
+    def test_dslite_creates_aaaa_and_deletes_a_after_three_checks(self):
+        engine.run()
+        self.assertEqual(self.by_type(), {"A": ["80.187.10.20"], "AAAA": [NAS6]})
+        self.assertEqual(self.state("A")["status"], "ipv4_unreachable_waiting")
+        engine.run()
+        self.assertIn("A", self.by_type())
+        engine.run()
+        self.assertEqual(self.by_type(), {"AAAA": [NAS6]})
+        self.assertEqual(self.state("A")["status"], "ipv4_unreachable")
+        # The other record in the zone is untouched.
+        self.assertEqual(self.by_type("other.example.com"), {"A": ["198.51.100.1"]})
+        net = store.load_state()["net"]
+        self.assertEqual((net["verdict"], net["reason"]), ("unreachable", "router_no_ipv4"))
+
+    def test_keep_mode_never_deletes(self):
+        self.set_record(a_unreachable="keep")
+        for _ in range(4):
+            engine.run()
+        self.assertEqual(self.by_type()["A"], ["80.187.10.20"])
+        self.assertEqual(self.state("A")["status"], "ipv4_unreachable_kept")
+
+    def test_unknown_verdict_leaves_a_alone(self):
+        self.set_settings(upnp=False)
+        for _ in range(4):
+            engine.run()
+        self.assertEqual(self.by_type()["A"], ["80.187.10.20"])
+        self.assertEqual(self.state("A")["status"], "ipv4_unknown")
+
+    def test_reachable_publishes_a(self):
+        self.mock(echo4="5.9.10.11", wan="5.9.10.11")
+        engine.run()
+        self.assertEqual(self.by_type(), {"A": ["5.9.10.11"], "AAAA": [NAS6]})
+
+    def test_manual_unreachable_deletes_at_once(self):
+        self.set_settings(ipv4_mode="unreachable")
+        engine.run()
+        self.assertNotIn("A", self.by_type())
+
+    def test_a_off_untouched(self):
+        self.set_record(a="off")
+        self.set_settings(ipv4_mode="unreachable")
+        engine.run()
+        self.assertIn("A", self.by_type())
+        self.assertEqual(self.state("A")["status"], "off")
+
+    def test_update_only_on_change(self):
+        engine.run()
+        self.mock(calls=[])
+        engine.run()
+        calls = self.mock()["calls"]
+        self.assertFalse([c for c in calls if not c.startswith("GET")], calls)
+        # AAAA is cached: no request for it at all; A is still waiting.
+        self.assertEqual(len([c for c in calls if c.startswith("GET /dns/v1/zones/")]), 1, calls)
+
+    def test_prefix_change_updates(self):
+        engine.run()
+        with open(self.if6, "w") as f:
+            f.write(IF_INET6.replace(NAS6_HEX[:16], "2a028108beef0001"))
+        engine.run()
+        self.assertEqual(self.by_type()["AAAA"], ["2a02:8108:beef:1:211:32ff:fe12:3456"])
+
+    def test_missing_ipv6_keeps_aaaa(self):
+        engine.run()
+        with open(self.if6, "w") as f:
+            f.write("")
+        engine.run(force=True)
+        self.assertEqual(self.by_type()["AAAA"], [NAS6])
+        self.assertEqual(self.state("AAAA")["status"], "no_global_ipv6")
+
+    def test_disabled_record_untouched(self):
+        recs = self.records()
+        recs.append({"id": "d1", "name": "git.example.com", "type": "AAAA", "content": "2a02::dead",
+                     "ttl": 60, "prio": 0, "disabled": True})
+        self.mock(zones={"example.com": recs, "example.org": []})
+        engine.run()
+        self.assertEqual(self.by_type()["AAAA"], ["2a02::dead"])
+        self.assertEqual(self.state("AAAA")["status"], "disabled_at_provider")
+
+    def test_multiple_aaaa_replaced(self):
+        recs = self.records()
+        for i, c in enumerate(("2a02::1", "2a02::2")):
+            recs.append({"id": "m%d" % i, "name": "git.example.com", "type": "AAAA", "content": c,
+                         "ttl": 60, "prio": 0, "disabled": False})
+        self.mock(zones={"example.com": recs, "example.org": []})
+        engine.run()
+        self.assertEqual(self.by_type()["AAAA"], [NAS6])
+
+    def test_auth_failure_backs_off(self):
+        store.save_secret("acc000000001", {"api_key": "pub.wrong"})
+        res = engine.run()
+        self.assertEqual(res["errors"], 2)
+        st = self.state("AAAA")
+        self.assertEqual((st["status"], st["error"]), ("error", "auth_failed"))
+        self.assertGreater(st["next_try"], st["checked"] + 6 * 3600 - 5)
+        res = engine.run()
+        self.assertEqual(res["skipped"], 2)
+        store.save_secret("acc000000001", {"api_key": self.KEY})
+        res = engine.run(force=True)
+        self.assertEqual(res["errors"], 0)
+        self.assertNotIn("error", self.state("AAAA"))
+
+    def test_server_error_retries_soon(self):
+        self.mock(fail={"POST /dns/v1/zones/": 500})
+        engine.run()
+        st = self.state("AAAA")
+        self.assertEqual(st["error"], "server_error")
+        self.assertLessEqual(st["next_try"] - st["checked"], 60)
+        self.mock(fail={})
+        engine.run(force=True)
+        self.assertEqual(self.by_type()["AAAA"], [NAS6])
+
+    def test_rate_limit(self):
+        self.mock(fail={"GET /dns/v1/zones": 429})
+        engine.run()
+        self.assertEqual(self.state("AAAA")["error"], "rate_limited")
+
+    def test_zone_not_found(self):
+        self.set_record(name="git.example.net")
+        engine.run()
+        self.assertEqual(self.state("AAAA")["error"], "zone_not_found")
+
+    def test_secret_never_in_files_or_status(self):
+        store.save_secret("acc000000001", {"api_key": "pub.wrong"})
+        engine.run()
+        store.save_secret("acc000000001", {"api_key": self.KEY})
+        engine.run(force=True)
+        from advdns import cli
+        blob = json.dumps(cli.status())
+        for p in (paths.LOG, paths.STATE, paths.CONFIG):
+            with open(p) as f:
+                blob += f.read()
+        self.assertNotIn("supersecretvalue", blob)
+        self.assertNotIn("pub.wrong", blob)
+        self.assertEqual(oct(os.stat(os.path.join(paths.SECRETS, "acc000000001.json")).st_mode & 0o777), "0o600")
+
+    def test_log_events(self):
+        engine.run()
+        evs = [e["ev"] for e in log.tail()]
+        self.assertIn("record_set", evs)
+        self.assertIn("ipv4_verdict", evs)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#0e7f95"/>
+  <!-- Globe -->
+  <g fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round">
+    <circle cx="118" cy="122" r="74"/>
+    <ellipse cx="118" cy="122" rx="32" ry="74"/>
+    <path d="M48 98 H188"/>
+    <path d="M48 146 H188"/>
+  </g>
+  <!-- Update badge: two arrows around a dot -->
+  <circle cx="188" cy="186" r="44" fill="#ffffff"/>
+  <g fill="none" stroke="#2fbf71" stroke-width="8" stroke-linecap="round">
+    <path d="M164.7 176.2 A26 26 0 0 1 207.6 169.3"/>
+    <path d="M211.3 195.8 A26 26 0 0 1 168.4 202.7"/>
+  </g>
+  <g fill="#2fbf71">
+    <path d="M214.6 175.6 L211.8 160.8 L199.5 170.2 Z"/>
+    <path d="M161.4 196.4 L164.2 211.2 L176.5 201.8 Z"/>
+  </g>
+  <circle cx="188" cy="186" r="8" fill="#0a5e86"/>
+</svg>

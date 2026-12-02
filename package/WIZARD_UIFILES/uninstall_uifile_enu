@@ -1,0 +1,20 @@
+[
+  {
+    "step_title": "Uninstall Advanced DNS",
+    "items": [
+      {
+        "desc": "The DNS records at your provider stay as they are but will no longer be updated."
+      },
+      {
+        "type": "multiselect",
+        "subitems": [
+          {
+            "key": "wizard_delete_data",
+            "desc": "Delete the configuration and the stored API keys of Advanced DNS",
+            "defaultValue": true
+          }
+        ]
+      }
+    ]
+  }
+]

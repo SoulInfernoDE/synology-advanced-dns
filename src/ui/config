@@ -1,0 +1,27 @@
+{
+  "AdvancedDNS.js": {
+    "SYNO.SDS.AdvancedDNS.Application": {
+      "type": "app",
+      "title": "app:title",
+      "desc": "app:desc",
+      "appWindow": "SYNO.SDS.AdvancedDNS.MainWindow",
+      "icon": "images/icon_{0}.png",
+      "allowMultiInstance": false,
+      "allowStandalone": true,
+      "allUsers": false,
+      "texts": "texts",
+      "preloadTexts": [
+        "app:title",
+        "notify:update_failed",
+        "notify:a_deleted"
+      ],
+      "depend": ["SYNO.SDS.AdvancedDNS.MainWindow"]
+    },
+    "SYNO.SDS.AdvancedDNS.MainWindow": {
+      "type": "lib",
+      "title": "app:title",
+      "icon": "images/icon_{0}.png",
+      "texts": "texts"
+    }
+  }
+}

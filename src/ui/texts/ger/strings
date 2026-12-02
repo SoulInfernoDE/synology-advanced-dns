@@ -1,0 +1,7 @@
+[app]
+title="Advanced DNS"
+desc="Dynamisches DNS, IPv6 zuerst, veröffentlicht nie eine unerreichbare IPv4"
+
+[notify]
+update_failed="Ein DNS-Eintrag konnte nicht aktualisiert werden. Details in Advanced DNS."
+a_deleted="Ein A-Eintrag wurde entfernt, weil die öffentliche IPv4 nicht erreichbar ist (DS-Lite oder Carrier-Grade-NAT)."

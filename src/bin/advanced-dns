@@ -1,0 +1,12 @@
+#!/usr/bin/python3 -IB
+# Advanced DNS command line (see "advanced-dns help").
+import os
+import sys
+
+_target = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(_target, "lib"))
+os.environ.setdefault("ADVDNS_TARGET", _target)
+
+from advdns.cli import main  # noqa: E402
+
+sys.exit(main(sys.argv[1:]))

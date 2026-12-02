@@ -1,0 +1,682 @@
+/* Advanced DNS web interface. Plain JavaScript, no external dependencies,
+ * so it works on a NAS without internet access to CDNs. All texts come from
+ * the catalogs in i18n/ (English is the base and the fallback). */
+(function () {
+  "use strict";
+
+  // ---------------------------------------------------------------------------
+  // i18n
+  // ---------------------------------------------------------------------------
+
+  const I18N = { lang: "en", base: {}, cat: {} };
+
+  // Available catalogs (BCP 47 code -> language name in that language).
+  const LANGS = {
+    en: "English",
+    de: "Deutsch"
+  };
+
+  // DSM language codes -> catalog. Unknown codes use English.
+  const DSM_LANGS = { enu: "en", ger: "de" };
+
+  function browserLang(tag) {
+    const base = (tag || "en").toLowerCase().slice(0, 2);
+    return LANGS[base] ? base : "en";
+  }
+
+  function detectLang() {
+    const q = new URLSearchParams(location.search).get("lang");
+    if (q && LANGS[q]) return q;
+    try {
+      const saved = localStorage.getItem("advdns.lang");
+      if (saved && LANGS[saved]) return saved;
+    } catch (e) { /* storage unavailable */ }
+    try {
+      const dsm = window.parent && window.parent.SYNO && window.parent.SYNO.SDS &&
+        window.parent.SYNO.SDS.Session && window.parent.SYNO.SDS.Session.lang;
+      if (dsm && dsm !== "def") return DSM_LANGS[dsm] || "en";
+    } catch (e) { /* not inside DSM */ }
+    return browserLang(navigator.language);
+  }
+
+  async function loadI18n() {
+    I18N.lang = detectLang();
+    I18N.base = await fetch("i18n/en.json", { cache: "no-store" }).then((r) => r.json());
+    I18N.cat = I18N.base;
+    if (I18N.lang !== "en") {
+      try {
+        I18N.cat = await fetch("i18n/" + I18N.lang + ".json", { cache: "no-store" }).then((r) => r.json());
+      } catch (e) {
+        I18N.cat = I18N.base;
+      }
+    }
+    document.documentElement.lang = I18N.lang;
+  }
+
+  function t(key, vars) {
+    let s = I18N.cat[key];
+    if (s === undefined) s = I18N.base[key];
+    if (s === undefined) s = key;
+    if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : m));
+    return s;
+  }
+
+  // Translation with a fallback when the key is unknown.
+  function tOr(key, fallback, vars) {
+    const s = t(key, vars);
+    return s === key ? fallback : s;
+  }
+
+  function fmtDate(epoch) {
+    if (!epoch) return "–";
+    return new Intl.DateTimeFormat(I18N.lang, { dateStyle: "medium", timeStyle: "medium" })
+      .format(new Date(epoch * 1000));
+  }
+
+  function fmtAgo(epoch, now) {
+    if (!epoch) return t("common.never");
+    const s = Math.max(0, (now || Date.now() / 1000) - epoch);
+    if (s < 90) return t("common.ago_s", { n: Math.round(s) });
+    if (s < 5400) return t("common.ago_m", { n: Math.round(s / 60) });
+    if (s < 129600) return t("common.ago_h", { n: Math.round(s / 3600) });
+    return fmtDate(epoch);
+  }
+
+  // ---------------------------------------------------------------------------
+  // DOM helpers (no innerHTML with data, everything goes through textContent)
+  // ---------------------------------------------------------------------------
+
+  function el(tag, attrs, ...children) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === undefined || v === null || v === false) continue;
+        if (k === "class") node.className = v;
+        else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+        else if (v === true) node.setAttribute(k, "");
+        else node.setAttribute(k, v);
+      }
+    }
+    for (const c of children.flat(Infinity)) {
+      if (c === undefined || c === null || c === false) continue;
+      node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return node;
+  }
+
+  function fill(node, ...kids) {
+    node.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
+  }
+
+  function button(label, opts) {
+    opts = opts || {};
+    return el("button", {
+      type: "button",
+      class: "btn " + (opts.kind || "secondary") + (opts.small ? " small" : ""),
+      onclick: opts.onclick,
+      disabled: opts.disabled
+    }, label);
+  }
+
+  function field(label, control, help) {
+    const id = "f" + Math.random().toString(36).slice(2, 9);
+    control.id = id;
+    return el("div", { class: "field" }, el("label", { for: id }, label), control,
+      help ? el("div", { class: "help" }, help) : null);
+  }
+
+  function input(attrs) {
+    return el("input", Object.assign({ type: "text", autocomplete: "off", spellcheck: "false" }, attrs));
+  }
+
+  function select(options, value) {
+    const s = el("select", null, options.map(([v, label]) => el("option", { value: v }, label)));
+    s.value = value;
+    return s;
+  }
+
+  function check(label, checked) {
+    const box = el("input", { type: "checkbox" });
+    box.checked = !!checked;
+    return { box: box, node: el("label", { class: "check" }, box, el("span", null, label)) };
+  }
+
+  function notice(kind, ...content) {
+    return el("div", { class: "notice " + kind }, ...content);
+  }
+
+  function pill(kind, text) {
+    return el("span", { class: "pill " + kind }, text);
+  }
+
+  let toastTimer = null;
+  function toast(msg, kind) {
+    const box = document.getElementById("toast");
+    box.textContent = msg;
+    box.className = "toast " + (kind || "");
+    box.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { box.hidden = true; }, 4500);
+  }
+
+  // ---------------------------------------------------------------------------
+  // API
+  // ---------------------------------------------------------------------------
+
+  function synoToken() {
+    try {
+      return window.parent.SYNO.SDS.Session.SynoToken || "";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  async function api(action, params) {
+    const headers = { "X-ADVDNS": "1", "Content-Type": "application/json" };
+    const token = synoToken();
+    if (token) headers["X-SYNO-TOKEN"] = token;
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 45000);
+    let res;
+    try {
+      res = await fetch("api.cgi", {
+        method: "POST", headers: headers, credentials: "same-origin", signal: abort.signal,
+        body: JSON.stringify(Object.assign({ action: action }, params || {}))
+      });
+    } catch (e) {
+      return { ok: false, error: "network" };
+    } finally {
+      clearTimeout(timer);
+    }
+    try {
+      return await res.json();
+    } catch (e) {
+      return { ok: false, error: "bad_response" };
+    }
+  }
+
+  function errText(code, detail) {
+    if (!code) return t("err.unknown");
+    return tOr("err." + code, t("err.unknown_code", { code: code })) + (detail ? " (" + detail + ")" : "");
+  }
+
+  // ---------------------------------------------------------------------------
+  // App state and navigation
+  // ---------------------------------------------------------------------------
+
+  const S = { data: null, tab: "overview" };
+  const TABS = ["overview", "records", "accounts", "settings", "log", "help"];
+
+  async function reload() {
+    const r = await api("status");
+    if (!r.ok) {
+      fill(document.getElementById("view"), notice("error", errText(r.error)));
+      return false;
+    }
+    S.data = r;
+    return true;
+  }
+
+  function renderTabs() {
+    fill(document.getElementById("tabs"), TABS.map((k) =>
+      el("button", {
+        type: "button", role: "tab", class: "tab" + (S.tab === k ? " active" : ""),
+        "aria-selected": S.tab === k ? "true" : "false",
+        onclick: () => show(k)
+      }, t("tab." + k))));
+  }
+
+  async function show(tab, noReload) {
+    S.tab = tab;
+    renderTabs();
+    const view = document.getElementById("view");
+    if (!noReload) {
+      fill(view, el("p", { class: "loading" }, t("common.loading")));
+      if (!(await reload())) return;
+    }
+    fill(view, VIEWS[tab]());
+  }
+
+  function accountName(id) {
+    const a = (S.data.accounts || []).find((x) => x.id === id);
+    return a ? a.name : "–";
+  }
+
+  // ---------------------------------------------------------------------------
+  // Overview
+  // ---------------------------------------------------------------------------
+
+  const STATUS_KIND = {
+    ok: "ok", off: "", error: "bad", disabled_at_provider: "warn",
+    ipv4_unreachable: "ok", ipv4_unreachable_waiting: "warn", ipv4_unreachable_kept: "warn",
+    ipv4_unknown: "warn", no_global_ipv6: "warn", no_ipv6_on_iface: "warn", prefix_too_long: "bad",
+    invalid_iid: "bad"
+  };
+
+  function typeCell(rec, rtype, st) {
+    const s = (st || {})[rtype] || {};
+    const status = s.status || "pending";
+    const kind = STATUS_KIND[status] !== undefined ? STATUS_KIND[status] : "";
+    const value = s.status === "error" ? null :
+      (s.published || (s.current && s.current.length ? s.current.join(", ") : null));
+    return el("div", null,
+      pill(kind, tOr("st." + status, status)),
+      value ? el("div", { class: "mono" }, value) : null,
+      s.status === "error" ? el("div", { class: "warn-text" }, errText(s.error)) : null,
+      s.next_try ? el("div", { class: "muted" }, t("overview.retry_at", { time: fmtDate(s.next_try) })) : null);
+  }
+
+  function viewOverview() {
+    const d = S.data;
+    const st = d.state || {};
+    const net = st.net || {};
+    const last = st.last || {};
+    const out = [];
+
+    const runBtn = button(t("overview.update_now"), { kind: "primary", onclick: () => runNow(runBtn) });
+    out.push(el("div", { class: "page-head" }, el("h1", null, t("overview.title")), el("div", { class: "actions" }, runBtn)));
+
+    if (!d.service) out.push(notice("warn", t("overview.service_off")));
+    if (!d.accounts.length) {
+      out.push(notice("info", t("overview.start_account"), " ", button(t("accounts.add"), { small: true, onclick: () => show("accounts") })));
+    } else if (!d.records.length) {
+      out.push(notice("info", t("overview.start_record"), " ", button(t("records.add"), { small: true, onclick: () => show("records") })));
+    }
+    out.push(el("p", { class: "muted" }, t("overview.last_run", { time: fmtAgo(last.t, d.now) }),
+      last.t ? " · " + t("overview.last_summary", { ok: last.ok || 0, changed: last.changed || 0, errors: last.errors || 0 }) : ""));
+
+    // Connection
+    const verdict = net.verdict || "unknown";
+    const vKind = verdict === "reachable" ? "ok" : verdict === "unreachable" ? "warn" : "";
+    const router = net.router || {};
+    const local = (net.ipv6_local || []).map((a) => a.addr + " (" + a.iface + ")").join(", ");
+    out.push(el("section", { class: "panel" },
+      el("h2", null, t("overview.connection")),
+      el("dl", { class: "facts" },
+        el("dt", null, t("overview.ipv6_local")), el("dd", { class: "mono" }, local || t("overview.none")),
+        el("dt", null, t("overview.ipv6_outside")), el("dd", { class: "mono" }, net.ipv6_outside || t("overview.none")),
+        el("dt", null, t("overview.ipv4_outside")), el("dd", { class: "mono" }, net.ipv4 || t("overview.none")),
+        el("dt", null, t("overview.router_wan")), el("dd", { class: "mono" },
+          router.ok ? (router.wan || t("overview.router_no_ipv4")) : router.error ? tOr("err." + router.error, router.error) : "–"),
+        el("dt", null, t("overview.ipv4_verdict")), el("dd", null,
+          net.checked ? [pill(vKind, t("verdict." + verdict)), " ", tOr("reason." + net.reason, net.reason || "")] : "–")),
+      verdict === "unknown" && net.reason === "no_router_info" ? notice("info", t("overview.hint_no_router")) : null));
+
+    // Records
+    const st2 = st.records || {};
+    if (d.records.length) {
+      out.push(el("section", { class: "panel" },
+        el("h2", null, t("overview.records")),
+        el("div", { class: "table-wrap" }, el("table", { class: "table" },
+          el("thead", null, el("tr", null, el("th", null, t("records.name")), el("th", null, "AAAA"), el("th", null, "A"),
+            el("th", null, t("overview.checked")))),
+          el("tbody", null, d.records.map((r) => {
+            const rs = st2[r.id] || {};
+            const checked = Math.max((rs.AAAA || {}).checked || 0, (rs.A || {}).checked || 0);
+            return el("tr", null,
+              el("td", null, el("strong", null, r.name), r.enabled ? null : el("div", null, pill("", t("records.disabled")))),
+              el("td", null, typeCell(r, "AAAA", rs)),
+              el("td", null, typeCell(r, "A", rs)),
+              el("td", { class: "muted" }, fmtAgo(checked, d.now)));
+          }))))));
+    }
+    return out;
+  }
+
+  async function runNow(btn) {
+    btn.disabled = true;
+    const before = ((S.data.state || {}).last || {}).t || 0;
+    const r = await api("run_now");
+    if (!r.ok) {
+      btn.disabled = false;
+      toast(errText(r.error), "error");
+      return;
+    }
+    toast(t("overview.running"));
+    for (let i = 0; i < 30; i++) {
+      await new Promise((res) => setTimeout(res, 2000));
+      if (S.tab !== "overview") return;
+      const ok = await reload();
+      if (ok && ((S.data.state || {}).last || {}).t > before) break;
+    }
+    show("overview", true);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Records
+  // ---------------------------------------------------------------------------
+
+  function viewRecords() {
+    const d = S.data;
+    const out = [el("div", { class: "page-head" }, el("h1", null, t("tab.records")),
+      el("div", { class: "actions" }, button(t("records.add"), {
+        kind: "primary", disabled: !d.accounts.length, onclick: () => editRecord(null)
+      })))];
+    if (!d.accounts.length) out.push(notice("info", t("records.need_account")));
+    if (!d.records.length) {
+      out.push(el("div", { class: "empty" }, el("p", null, t("records.empty"))));
+      return out;
+    }
+    out.push(el("div", { class: "table-wrap" }, el("table", { class: "table" },
+      el("thead", null, el("tr", null, el("th", null, t("records.name")), el("th", null, t("records.account")),
+        el("th", null, "AAAA"), el("th", null, "A"), el("th", null, "TTL"), el("th", null, ""))),
+      el("tbody", null, d.records.map((r) => el("tr", null,
+        el("td", null, el("strong", null, r.name), r.enabled ? null : el("div", null, pill("", t("records.disabled")))),
+        el("td", null, accountName(r.account)),
+        el("td", null, r.aaaa ? (r.ipv6_source === "iface" ? t("records.v6_iface_short", { iface: r.ipv6_iface }) : t("records.v6_auto_short")) +
+          (r.ipv6_iid ? " + " + r.ipv6_iid : "") : t("records.off")),
+        el("td", null, r.a === "off" ? t("records.off") : t("records.a_auto_short") + " · " + t("records.unreach_" + r.a_unreachable + "_short")),
+        el("td", null, String(r.ttl)),
+        el("td", { class: "actions" },
+          button(t("common.edit"), { small: true, onclick: () => editRecord(r) }),
+          button(t("common.remove"), { small: true, kind: "danger", onclick: () => removeRecord(r) }))))))));
+    return out;
+  }
+
+  async function editRecord(rec) {
+    const d = S.data;
+    const r = Object.assign({ enabled: true, aaaa: true, ipv6_source: "auto", ipv6_iface: "", ipv6_iid: "",
+      a: "auto", a_unreachable: "delete", ttl: 60, account: d.accounts[0].id, name: "" }, rec || {});
+    const choices = await api("ipv6_choices");
+    const addrs = choices.ok ? choices.addresses : [];
+    const ifaces = [...new Set(addrs.map((a) => a.iface))];
+    if (r.ipv6_iface && !ifaces.includes(r.ipv6_iface)) ifaces.push(r.ipv6_iface);
+
+    const name = input({ value: r.name, placeholder: "nas.example.com", maxlength: "253" });
+    const account = select(d.accounts.map((a) => [a.id, a.name]), r.account);
+    const enabled = check(t("records.enabled"), r.enabled);
+    const aaaa = check(t("records.aaaa"), r.aaaa);
+    const source = select([["auto", t("records.v6_auto")]].concat(ifaces.map((i) => ["iface:" + i, t("records.v6_iface", { iface: i })])),
+      r.ipv6_source === "iface" ? "iface:" + r.ipv6_iface : "auto");
+    const iid = input({ value: r.ipv6_iid, placeholder: "::211:32ff:fe12:3456", maxlength: "45" });
+    const aMode = select([["auto", t("records.a_auto")], ["off", t("records.a_off")]], r.a);
+    const unreach = select([["delete", t("records.unreach_delete")], ["keep", t("records.unreach_keep")]], r.a_unreachable);
+    const ttl = input({ type: "number", value: String(r.ttl), min: "60", max: "86400" });
+    const msg = el("div");
+
+    const addrList = el("div", { class: "help" }, addrs.length ? t("records.v6_found") + " " +
+      addrs.map((a) => a.addr + " (" + a.iface + ")").join(", ") : t("records.v6_none"));
+
+    const save = button(t("common.save"), {
+      kind: "primary", onclick: async () => {
+        save.disabled = true;
+        const src = source.value;
+        const res = await api("record_save", {
+          record: {
+            id: rec ? rec.id : "", name: name.value.trim(), account: account.value, enabled: enabled.box.checked,
+            aaaa: aaaa.box.checked, ipv6_source: src === "auto" ? "auto" : "iface",
+            ipv6_iface: src === "auto" ? "" : src.slice(6), ipv6_iid: iid.value.trim(),
+            a: aMode.value, a_unreachable: unreach.value, ttl: parseInt(ttl.value, 10)
+          }
+        });
+        save.disabled = false;
+        if (!res.ok) {
+          fill(msg, notice("error", errText(res.error)));
+          return;
+        }
+        toast(t("records.saved"));
+        show("overview");
+      }
+    });
+
+    fill(document.getElementById("view"),
+      el("div", { class: "page-head" }, el("h1", null, rec ? t("records.edit_title", { name: rec.name }) : t("records.add"))),
+      el("section", { class: "panel" }, el("div", { class: "form" },
+        field(t("records.name"), name, t("records.name_help")),
+        field(t("records.account"), account),
+        enabled.node,
+        el("h3", null, "AAAA (IPv6)"),
+        aaaa.node,
+        field(t("records.v6_source"), source, addrList),
+        el("details", { class: "advanced", open: r.ipv6_iid ? true : null },
+          el("summary", null, t("common.advanced")),
+          field(t("records.iid"), iid, t("records.iid_help"))),
+        el("h3", null, "A (IPv4)"),
+        field(t("records.a_mode"), aMode, t("records.a_help")),
+        field(t("records.unreach"), unreach, t("records.unreach_help")),
+        field("TTL", ttl, t("records.ttl_help")),
+        msg,
+        el("div", { class: "actions" }, button(t("common.cancel"), { onclick: () => show("records") }), save))));
+  }
+
+  async function removeRecord(rec) {
+    if (!window.confirm(t("records.remove_confirm", { name: rec.name }))) return;
+    const res = await api("record_delete", { id: rec.id });
+    if (!res.ok) {
+      toast(errText(res.error), "error");
+      return;
+    }
+    toast(t("records.removed"));
+    show("records");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Accounts
+  // ---------------------------------------------------------------------------
+
+  function zonesNotice(zones) {
+    if (!zones) return null;
+    return notice("ok", t("accounts.key_ok", { n: zones.length }), " ",
+      el("span", { class: "mono" }, zones.join(", ")));
+  }
+
+  function viewAccounts() {
+    const d = S.data;
+    const out = [el("div", { class: "page-head" }, el("h1", null, t("tab.accounts")),
+      el("div", { class: "actions" }, button(t("accounts.add"), { kind: "primary", onclick: () => editAccount(null) })))];
+    if (!d.accounts.length) {
+      out.push(el("div", { class: "empty" }, el("p", null, t("accounts.empty"))));
+      return out;
+    }
+    out.push(el("div", { class: "cards" }, d.accounts.map((a) => {
+      const box = el("div");
+      return el("section", { class: "card" },
+        el("div", { class: "card-head" }, el("h2", null, a.name), pill(a.has_key ? "ok" : "bad",
+          a.has_key ? t("accounts.key_stored") : t("accounts.key_missing"))),
+        el("p", { class: "muted" }, t("provider." + a.provider)),
+        box,
+        el("div", { class: "actions" },
+          button(t("accounts.test"), {
+            small: true, onclick: async () => {
+              fill(box, el("p", { class: "loading" }, t("common.loading")));
+              const r = await api("account_test", { id: a.id });
+              fill(box, r.ok ? zonesNotice(r.zones) : notice("error", errText(r.error, r.detail)));
+            }
+          }),
+          button(t("common.edit"), { small: true, onclick: () => editAccount(a) }),
+          button(t("common.remove"), {
+            small: true, kind: "danger", onclick: async () => {
+              if (!window.confirm(t("accounts.remove_confirm", { name: a.name }))) return;
+              const r = await api("account_delete", { id: a.id });
+              if (!r.ok) toast(errText(r.error), "error");
+              else show("accounts");
+            }
+          })));
+    })));
+    return out;
+  }
+
+  function editAccount(acc) {
+    const name = input({ value: acc ? acc.name : "IONOS", maxlength: "60" });
+    const key = input({ type: "password", autocomplete: "new-password", placeholder: acc ? t("accounts.key_keep") : "" });
+    const msg = el("div");
+    const save = button(acc ? t("common.save") : t("accounts.save_test"), {
+      kind: "primary", onclick: async () => {
+        save.disabled = true;
+        fill(msg, el("p", { class: "loading" }, t("accounts.testing")));
+        const r = await api("account_save", { id: acc ? acc.id : "", provider: "ionos", name: name.value, api_key: key.value });
+        save.disabled = false;
+        key.value = "";
+        if (!r.ok) {
+          fill(msg, notice("error", errText(r.error, r.detail)));
+          return;
+        }
+        fill(msg, zonesNotice(r.zones));
+        toast(t("accounts.saved"));
+        if (!acc) setTimeout(() => show(S.data.records.length ? "accounts" : "records"), 1500);
+      }
+    });
+    fill(document.getElementById("view"),
+      el("div", { class: "page-head" }, el("h1", null, acc ? t("accounts.edit_title", { name: acc.name }) : t("accounts.add"))),
+      el("section", { class: "panel" }, el("div", { class: "form" },
+        field(t("accounts.provider"), select([["ionos", t("provider.ionos")]], "ionos")),
+        field(t("accounts.name"), name),
+        field(t("accounts.api_key"), key, el("span", null, t("accounts.api_key_help"), " ",
+          el("a", { href: "https://developer.hosting.ionos.de/keys", target: "_blank", rel: "noopener noreferrer" },
+            "developer.hosting.ionos.de/keys"))),
+        notice("info", t("accounts.key_storage")),
+        msg,
+        el("div", { class: "actions" }, button(t("common.cancel"), { onclick: () => show("accounts") }), save))));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Settings
+  // ---------------------------------------------------------------------------
+
+  function viewSettings() {
+    const s = S.data.settings;
+    const interval = input({ type: "number", min: "1", max: "1440", value: String(Math.round(s.interval / 60)) });
+    const verify = input({ type: "number", min: "5", max: "10080", value: String(Math.round(s.verify_interval / 60)) });
+    const mode = select([["auto", t("settings.v4_auto")], ["reachable", t("settings.v4_reachable")],
+      ["unreachable", t("settings.v4_unreachable")]], s.ipv4_mode);
+    const deleteAfter = input({ type: "number", min: "1", max: "20", value: String(s.delete_after) });
+    const upnp = check(t("settings.upnp"), s.upnp);
+    const upnpUrl = input({ value: s.upnp_url, placeholder: "http://192.168.178.1:49000/igddesc.xml" });
+    const echo4 = el("textarea", { rows: "3", spellcheck: "false" });
+    echo4.value = s.ipv4_echo.join("\n");
+    const echo6 = el("textarea", { rows: "3", spellcheck: "false" });
+    echo6.value = s.ipv6_echo.join("\n");
+    const notify = check(t("settings.notify"), s.notify);
+    const msg = el("div");
+
+    const save = button(t("common.save"), {
+      kind: "primary", onclick: async () => {
+        save.disabled = true;
+        const r = await api("settings_save", {
+          settings: {
+            interval: parseInt(interval.value, 10) * 60, verify_interval: parseInt(verify.value, 10) * 60,
+            ipv4_mode: mode.value, delete_after: parseInt(deleteAfter.value, 10), upnp: upnp.box.checked,
+            upnp_url: upnpUrl.value.trim(), ipv4_echo: echo4.value, ipv6_echo: echo6.value, notify: notify.box.checked
+          }
+        });
+        save.disabled = false;
+        if (!r.ok) {
+          fill(msg, notice("error", errText(r.error)));
+          return;
+        }
+        fill(msg, null);
+        toast(t("common.saved"));
+        S.data.settings = r.settings;
+      }
+    });
+
+    const lang = select([["auto", t("settings.lang_auto")]].concat(Object.entries(LANGS)), "auto");
+    try { lang.value = localStorage.getItem("advdns.lang") || "auto"; } catch (e) { lang.value = "auto"; }
+    lang.addEventListener("change", async () => {
+      try {
+        if (lang.value === "auto") localStorage.removeItem("advdns.lang");
+        else localStorage.setItem("advdns.lang", lang.value);
+      } catch (e) { /* ignore */ }
+      await loadI18n();
+      show("settings", true);
+    });
+    const theme = select([["auto", t("settings.theme_auto")], ["light", t("settings.theme_light")], ["dark", t("settings.theme_dark")]],
+      window.advdnsTheme ? window.advdnsTheme.get() : "light");
+    theme.addEventListener("change", () => window.advdnsTheme && window.advdnsTheme.set(theme.value));
+
+    return [
+      el("div", { class: "page-head" }, el("h1", null, t("tab.settings"))),
+      el("section", { class: "panel" }, el("h2", null, t("settings.check_title")), el("div", { class: "form" },
+        field(t("settings.interval"), interval, t("settings.interval_help")),
+        field(t("settings.verify"), verify, t("settings.verify_help")),
+        notify.node)),
+      el("section", { class: "panel" }, el("h2", null, t("settings.v4_title")), el("div", { class: "form" },
+        field(t("settings.v4_mode"), mode, t("settings.v4_mode_help")),
+        upnp.node,
+        field(t("settings.delete_after"), deleteAfter, t("settings.delete_after_help")),
+        el("details", { class: "advanced" }, el("summary", null, t("common.advanced")),
+          field(t("settings.upnp_url"), upnpUrl, t("settings.upnp_url_help")),
+          field(t("settings.echo4"), echo4, t("settings.echo_help")),
+          field(t("settings.echo6"), echo6)))),
+      msg,
+      el("div", { class: "actions" }, save),
+      el("section", { class: "panel" }, el("h2", null, t("settings.ui_title")), el("div", { class: "form" },
+        field(t("settings.lang"), lang), field(t("settings.theme"), theme)))
+    ];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Log
+  // ---------------------------------------------------------------------------
+
+  function eventText(e) {
+    const a = Object.assign({}, e.a || {});
+    if (a.error) a.error = errText(a.error);
+    if (a.reason) a.reason = tOr("reason." + a.reason, a.reason);
+    if (a.verdict) a.verdict = t("verdict." + a.verdict);
+    if (a.change) a.change = tOr("change." + a.change, a.change);
+    for (const k of ["wan", "ipv4", "old"]) if (a[k] === "") a[k] = t("overview.none");
+    const base = tOr("ev." + e.ev, e.ev, a).replace(/\{\w+\}/g, "–");
+    return base + (a.detail ? " — " + a.detail : "");
+  }
+
+  async function viewLogAsync(view) {
+    const r = await api("log");
+    if (!r.ok) {
+      fill(view, notice("error", errText(r.error)));
+      return;
+    }
+    const rows = r.events.slice().reverse();
+    fill(view,
+      el("div", { class: "page-head" }, el("h1", null, t("tab.log")),
+        el("div", { class: "actions" }, button(t("log.refresh"), { onclick: () => show("log", true) }))),
+      rows.length ? el("div", { class: "table-wrap" }, el("table", { class: "table" },
+        el("thead", null, el("tr", null, el("th", null, t("log.time")), el("th", null, t("log.level")), el("th", null, t("log.event")))),
+        el("tbody", null, rows.map((e) => el("tr", { class: "log-row" },
+          el("td", { class: "muted" }, fmtDate(e.t)),
+          el("td", null, pill(e.lvl === "error" ? "bad" : e.lvl === "warn" ? "warn" : "", t("log.lvl_" + e.lvl))),
+          el("td", null, eventText(e)))))))
+        : el("div", { class: "empty" }, el("p", null, t("log.empty"))));
+  }
+
+  function viewLog() {
+    const box = el("div", null, el("p", { class: "loading" }, t("common.loading")));
+    viewLogAsync(box);
+    return box;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Help
+  // ---------------------------------------------------------------------------
+
+  const FAQ = ["how", "cgnat", "ipv6", "delete", "key", "other_host", "update_now", "uninstall"];
+
+  function viewHelp() {
+    return [
+      el("div", { class: "page-head" }, el("h1", null, t("tab.help"))),
+      el("section", { class: "panel faq" }, FAQ.map((k) => el("details", null,
+        el("summary", null, t("help." + k + ".q")), el("p", null, t("help." + k + ".a"))))),
+      el("p", { class: "muted" }, "Advanced DNS " + (S.data.version || ""))
+    ];
+  }
+
+  const VIEWS = {
+    overview: viewOverview, records: viewRecords, accounts: viewAccounts,
+    settings: viewSettings, log: viewLog, help: viewHelp
+  };
+
+  // ---------------------------------------------------------------------------
+  // Start
+  // ---------------------------------------------------------------------------
+
+  (async function start() {
+    try {
+      await loadI18n();
+    } catch (e) {
+      document.getElementById("view").textContent = "Failed to load language files.";
+      return;
+    }
+    document.title = t("app.title");
+    show("overview");
+  })();
+})();

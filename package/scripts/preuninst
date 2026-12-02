@@ -1,0 +1,10 @@
+#!/bin/sh
+# Uninstall dialog option "delete stored data" (wizard_delete_data): remove
+# the configuration and the stored API keys. Never on upgrades. The DNS
+# records at the provider are not touched.
+PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/${SYNOPKG_PKGNAME:-AdvancedDNS}/var}"
+if [ "${wizard_delete_data}" = "true" ] && [ "${SYNOPKG_PKG_STATUS}" != "UPGRADE" ] && [ -d "$PKG_VAR" ]; then
+  # The trailing slash follows the var symlink to @appdata.
+  find "$PKG_VAR/" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null
+fi
+exit 0
