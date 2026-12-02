@@ -34,6 +34,7 @@ bis 5 (hoch) bewertet; RPZ = B × A × E. „Test“ nennt den automatischen Tes
 | 23 | Protokoll oder Benachrichtigungen fluten | Speicherverbrauch, ignorierte Warnungen | Langer Ausfall | Protokoll rotiert bei 512 KB (2 Dateien); Benachrichtigung nur beim ersten Fehler und bei Entfernungen | 1 | 2 | 1 | 2 | Review |
 | 24 | Daten bleiben nach der Deinstallation | Schlüssel bleibt auf der NAS | Deinstallation ohne „Daten löschen“ | Deinstallationsdialog bietet Löschen an (standardmäßig an); Einträge beim Anbieter bleiben unberührt | 2 | 2 | 1 | 4 | vDSM (`preuninst` mit Wizard-Schalter) |
 | 25 | Dienst läuft, DSM hält ihn für gestoppt | Zweiter Dienst startet, oder ein Update lässt den alten weiterlaufen | `service.pid` gelöscht | Der Dienst schreibt seine PID-Datei alle paar Sekunden neu; Start/Stopp/Status finden den Dienst auch über `/proc` | 3 | 1 | 1 | 3 | vDSM (PID-Datei gelöscht, Stopp, zweimal Start) |
+| 26 | Name wird im Internet aufgelöst, zu Hause nicht | Geräte im LAN bekommen keine Adresse, Dienste scheitern mit Lookup-Fehlern | DNS-Rebind-Schutz des Routers verwirft Antworten ins Heimnetz (die globale IPv6 der NAS zählt dazu) | Nach jedem Lauf wird der Name beim Router und bei einem öffentlichen Resolver erfragt; öffentlich vorhanden, Router antwortet NOERROR ohne Daten → Warnung in Übersicht und Protokoll mit der nötigen Ausnahme | 3 | 3 | 1 | 9 | `test_rebind_protection_detected_and_cleared`, Parserprüfung an echter FRITZ!Box/1.1.1.1 |
 
 ## Restrisiken
 

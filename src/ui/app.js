@@ -263,6 +263,7 @@
       pill(kind, tOr("st." + status, status)),
       value ? el("div", { class: "mono" }, value) : null,
       s.status === "error" ? el("div", { class: "warn-text" }, errText(s.error)) : null,
+      s.rebind ? el("div", { class: "warn-text" }, t("overview.rebind", { resolver: (s.dns || {}).resolver || "" })) : null,
       s.next_try ? el("div", { class: "muted" }, t("overview.retry_at", { time: fmtDate(s.next_try) })) : null);
   }
 
@@ -547,6 +548,9 @@
     const echo6 = el("textarea", { rows: "3", spellcheck: "false" });
     echo6.value = s.ipv6_echo.join("\n");
     const notify = check(t("settings.notify"), s.notify);
+    const dnsCheck = check(t("settings.dns_check"), s.dns_check);
+    const localRes = input({ value: s.local_resolver, placeholder: t("settings.local_resolver_auto") });
+    const publicRes = input({ value: s.public_resolver, placeholder: "1.1.1.1" });
     const msg = el("div");
 
     const save = button(t("common.save"), {
@@ -556,7 +560,8 @@
           settings: {
             interval: parseInt(interval.value, 10) * 60, verify_interval: parseInt(verify.value, 10) * 60,
             ipv4_mode: mode.value, delete_after: parseInt(deleteAfter.value, 10), upnp: upnp.box.checked,
-            upnp_url: upnpUrl.value.trim(), ipv4_echo: echo4.value, ipv6_echo: echo6.value, notify: notify.box.checked
+            upnp_url: upnpUrl.value.trim(), ipv4_echo: echo4.value, ipv6_echo: echo6.value, notify: notify.box.checked,
+            dns_check: dnsCheck.box.checked, local_resolver: localRes.value.trim(), public_resolver: publicRes.value.trim()
           }
         });
         save.disabled = false;
@@ -590,6 +595,12 @@
         field(t("settings.interval"), interval, t("settings.interval_help")),
         field(t("settings.verify"), verify, t("settings.verify_help")),
         notify.node)),
+      el("section", { class: "panel" }, el("h2", null, t("settings.dns_title")), el("div", { class: "form" },
+        dnsCheck.node,
+        el("div", { class: "help" }, t("settings.dns_check_help")),
+        el("details", { class: "advanced" }, el("summary", null, t("common.advanced")),
+          field(t("settings.local_resolver"), localRes, t("settings.local_resolver_help")),
+          field(t("settings.public_resolver"), publicRes)))),
       el("section", { class: "panel" }, el("h2", null, t("settings.v4_title")), el("div", { class: "form" },
         field(t("settings.v4_mode"), mode, t("settings.v4_mode_help")),
         upnp.node,
@@ -649,7 +660,7 @@
   // Help
   // ---------------------------------------------------------------------------
 
-  const FAQ = ["how", "cgnat", "ipv6", "delete", "key", "other_host", "update_now", "uninstall"];
+  const FAQ = ["how", "cgnat", "ipv6", "delete", "rebind", "key", "other_host", "update_now", "uninstall"];
 
   function viewHelp() {
     return [

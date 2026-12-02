@@ -34,6 +34,12 @@ den A-Eintrag weg oder entfernt ihn.
 - **Aktualisierung nur bei Änderung**: Ohne lokale Änderung wird der Anbieter
   höchstens einmal pro Stunde gelesen (einstellbar); IPv6-Änderungen fallen
   innerhalb von 30 Sekunden auf.
+- **Auflösungsprüfung (DNS-Rebind)**: Nach jedem Lauf werden die Namen über
+  den Router und einen öffentlichen Resolver nachgeschlagen. Viele Router
+  (FRITZ!Box, dnsmasq, Unbound) verbergen Antworten, die ins Heimnetz zeigen,
+  und die eigene globale IPv6 der NAS zählt als Heimnetz: Geräte zu Hause
+  bekommen dann keine Adresse, obwohl der Eintrag stimmt. Advanced DNS warnt
+  und nennt die nötige Ausnahme (FRITZ!Box: *DNS-Rebind-Schutz*).
 - **Wiederholungen mit Backoff** (1 → 60 Minuten, `Retry-After` wird
   beachtet; 6 Stunden bei abgelehntem Schlüssel) und DSM-Benachrichtigungen
   bei Fehlern und Entfernungen.
@@ -137,7 +143,7 @@ tools/render-icons.sh         # PNG-Icons aus assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 26 Tests, IONOS-API als Mock, ohne Netz
+python3 -m unittest discover -s tests -v   # 31 Tests, IONOS-API und DNS als Mock, ohne Netz
 python3 tests/check_i18n.py                # Übersetzungskataloge
 python3 tests/dev_env.py 8098              # Oberfläche mit Mock-Daten auf http://127.0.0.1:8098
 ```

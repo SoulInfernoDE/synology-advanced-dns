@@ -6,16 +6,22 @@
   /igd/desc.xml          UPnP IGD description, /igd/control SOAP endpoint
   /_mock                 GET: whole state as JSON; POST: merge JSON into it
                          ({"zones":..., "echo4":..., "echo6":..., "wan":...,
-                           "fail":{"<METHOD> <path prefix>": status}, "key":...})
+                           "fail":{"<METHOD> <path prefix>": status}, "key":...,
+                           "rebind": true/false})
+  serve_dns(role, ...)   UDP DNS answering from the zones; role "local"
+                         plays the router and, with "rebind": true, answers
+                         A/AAAA without data (DNS rebind protection)
 
 Usage: mock_server.py [--host 127.0.0.1] [--port 8053]
 Only for tests; never expose it to a network you do not control.
 """
 
 import argparse
+import ipaddress
 import json
 import re
 import socket
+import struct
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,6 +38,7 @@ STATE = {
     "wan_status": "Connected",
     "fail": {},
     "calls": [],
+    "rebind": False,
 }
 
 
@@ -178,6 +185,50 @@ class H(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         self._handle("DELETE")
+
+
+def dns_answer(query, role):
+    """Answer one DNS query (bytes) from the zone records."""
+    qid, _flags, qd = struct.unpack(">HHH", query[:6])
+    pos, labels = 12, []
+    while query[pos]:
+        labels.append(query[pos + 1:pos + 1 + query[pos]].decode())
+        pos += 1 + query[pos]
+    qtype = struct.unpack(">H", query[pos + 1:pos + 3])[0]
+    question = query[12:pos + 5]
+    name = ".".join(labels).lower()
+    with LOCK:
+        recs = [r for z in STATE["zones"].values() for r in z if r["name"] == name and not r.get("disabled")]
+        hide = role == "local" and STATE.get("rebind")
+    if not recs:
+        return struct.pack(">HHHHHH", qid, 0x8183, 1, 0, 0, 0) + question
+    tname = {1: "A", 28: "AAAA"}.get(qtype)
+    answers = b""
+    count = 0
+    for r in recs:
+        if r["type"] != tname or hide:
+            continue
+        rdata = ipaddress.ip_address(r["content"]).packed
+        answers += b"\xc0\x0c" + struct.pack(">HHIH", qtype, 1, int(r.get("ttl", 60)), len(rdata)) + rdata
+        count += 1
+    return struct.pack(">HHHHHH", qid, 0x8180, 1, count, 0, 0) + question + answers
+
+
+def serve_dns(role, host="127.0.0.1", port=0):
+    """UDP DNS server in a thread; returns its port."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind((host, port))
+
+    def loop():
+        while True:
+            data, addr = s.recvfrom(512)
+            try:
+                s.sendto(dns_answer(data, role), addr)
+            except (IndexError, struct.error, ValueError):
+                pass
+
+    threading.Thread(target=loop, daemon=True).start()
+    return s.getsockname()[1]
 
 
 class DualStackServer(ThreadingHTTPServer):

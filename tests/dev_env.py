@@ -8,7 +8,8 @@ DSM authentication is replaced by tests/fake_authenticate.cgi.
 
   python3 tests/dev_env.py [port]          (default 8098)
 
-The mock state can be changed at http://127.0.0.1:<mock port>/_mock.
+The mock state can be changed at http://127.0.0.1:<mock port>/_mock, e.g.
+{"rebind": true} makes the mock router hide the addresses (DNS rebind).
 """
 
 import json
@@ -104,7 +105,15 @@ def main():
                               "zones": {"example.com": [
                                   {"id": "a1", "name": "git.example.com", "type": "A", "content": "80.187.10.20",
                                    "ttl": 60, "prio": 0, "disabled": False}], "example.org": []}})
+    dns_local = mock_server.serve_dns("local")
+    dns_public = mock_server.serve_dns("public")
     prepare(mock_port)
+    dev = os.path.join(VAR, "dev.json")
+    with open(dev) as f:
+        d = json.load(f)
+    d.update({"local_resolver": "127.0.0.1:%d" % dns_local, "public_resolver": "127.0.0.1:%d" % dns_public})
+    with open(dev, "w") as f:
+        json.dump(d, f)
     os.environ.update({"ADVDNS_VAR": VAR, "ADVDNS_PKG": "AdvancedDNS",
                        "ADVDNS_AUTH_CGI": os.path.join(HERE, "fake_authenticate.cgi"),
                        "ADVDNS_GROUP_FILE": os.path.join(VAR, "group")})

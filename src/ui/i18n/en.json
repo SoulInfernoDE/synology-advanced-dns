@@ -42,6 +42,7 @@
   "overview.records": "Records",
   "overview.checked": "Checked",
   "overview.retry_at": "Next try: {time}",
+  "overview.rebind": "The router ({resolver}) answers this name without an address, although it resolves on the internet. Its DNS rebind protection probably hides it from devices in your network. Add the name as an exception (see Help).",
 
   "verdict.reachable": "reachable",
   "verdict.unreachable": "not reachable",
@@ -156,6 +157,13 @@
   "settings.theme_auto": "Like the operating system",
   "settings.theme_light": "Light",
   "settings.theme_dark": "Dark",
+  "settings.dns_title": "Resolution check",
+  "settings.dns_check": "Check the published names through the router and a public resolver",
+  "settings.dns_check_help": "Warns when the router's DNS rebind protection hides an address that is correct on the internet.",
+  "settings.local_resolver": "Resolver of the home network",
+  "settings.local_resolver_auto": "the router (default gateway)",
+  "settings.local_resolver_help": "IP address, optionally with :port. Empty: the default gateway.",
+  "settings.public_resolver": "Public resolver",
 
   "log.refresh": "Refresh",
   "log.time": "Time",
@@ -181,14 +189,11 @@
   "ev.account_deleted": "DNS account {account} removed.",
   "ev.record_saved": "Record {name} saved.",
   "ev.record_removed": "Record {name} removed from Advanced DNS.",
-
   "ev.run_start_failed": "The update could not be started.",
+  "ev.rebind_suspected": "{name}: the router {resolver} answers the {type} record without an address (DNS rebind protection?), public resolvers have it.",
+  "ev.rebind_cleared": "{name}: the router {resolver} answers the {type} record again.",
+
   "err.run_start_failed": "The update could not be started.",
-
-  "change.created": "created",
-  "change.updated": "updated",
-  "change.replaced": "replaced",
-
   "err.unknown": "Unknown error.",
   "err.unknown_code": "Error: {code}",
   "err.network": "No connection.",
@@ -241,6 +246,11 @@
   "err.upnp_http": "the router refused the UPnP request",
   "err.upnp_no_wan_service": "the router reports no WAN connection over UPnP",
   "err.not_needed": "not needed",
+  "err.invalid_resolver": "Invalid resolver address (IP address, optionally with :port).",
+
+  "change.created": "created",
+  "change.updated": "updated",
+  "change.replaced": "replaced",
 
   "help.how.q": "How does Advanced DNS work?",
   "help.how.a": "Every few minutes it reads the NAS's own global IPv6 address and checks whether the public IPv4 can be reached from the internet. It then compares the result with the records at your DNS provider and changes only what differs. Without a change it does not contact the provider until the records are due to be read again.",
@@ -257,5 +267,7 @@
   "help.update_now.q": "What does \"Update now\" do?",
   "help.update_now.a": "It checks the addresses at once and reads every record from the provider again, also those that are waiting after an error.",
   "help.uninstall.q": "What happens when I uninstall Advanced DNS?",
-  "help.uninstall.a": "The records at your DNS provider stay as they are. If you choose to delete the data in the uninstall dialog, the configuration and the stored API keys are removed from the NAS."
+  "help.uninstall.a": "The records at your DNS provider stay as they are. If you choose to delete the data in the uninstall dialog, the configuration and the stored API keys are removed from the NAS.",
+  "help.rebind.q": "Devices at home cannot find the name, but it works from outside?",
+  "help.rebind.a": "Many routers block DNS answers that point into the home network (DNS rebind protection). The NAS's own global IPv6 address counts as home network, so the router answers the name without an address while the internet sees it correctly. Advanced DNS detects this and shows a warning. FRITZ!Box: Home Network › Network › Network Settings › DNS Rebind Protection, enter the name as an exception. dnsmasq: rebind-domain-ok=/name/; Unbound: private-domain: \"name\"."
 }

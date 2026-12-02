@@ -30,6 +30,12 @@ detects this and leaves the A record out, or removes it.
   never touched.
 - **Updates only on change**: without a local change the provider is read at
   most once an hour (adjustable); IPv6 changes are noticed within 30 seconds.
+- **Resolution check (DNS rebind)**: after each run the names are looked up
+  through the router and a public resolver. Many routers (FRITZ!Box,
+  dnsmasq, Unbound) hide answers that point into the home network, and the
+  NAS's own global IPv6 counts as home network: devices at home then get no
+  address although the record is right. Advanced DNS warns and explains the
+  exception to set (FRITZ!Box: *DNS Rebind Protection*).
 - **Retries with backoff** (1 → 60 minutes, `Retry-After` honoured; 6 hours
   for a rejected key) and DSM notifications on errors and removals.
 - **Status and log in DSM**: overview of the connection and every record,
@@ -125,7 +131,7 @@ tools/render-icons.sh         # PNG icons from assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 26 tests, mock IONOS API, no network
+python3 -m unittest discover -s tests -v   # 31 tests, mock IONOS API and DNS, no network
 python3 tests/check_i18n.py                # translation catalogs
 python3 tests/dev_env.py 8098              # UI with mock data on http://127.0.0.1:8098
 ```

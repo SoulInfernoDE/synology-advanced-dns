@@ -86,6 +86,16 @@ class NetinfoTests(unittest.TestCase):
         self.assertIsNone(netinfo.parse_iid("2a02::1"))  # more than 64 bits
         self.assertIsNone(netinfo.parse_iid("nonsense"))
 
+    def test_default_gateway(self):
+        from advdns import dnsq
+        f = os.path.join(TMP, "route_unit")
+        with open(f, "w") as fh:
+            fh.write("Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+                     "eth0\t00B2A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n"
+                     "eth0\t00000000\t01B2A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n")
+        self.assertEqual(dnsq.default_gateway_v4(f), "192.168.178.1")
+        self.assertIsNone(dnsq.default_gateway_v4(os.path.join(TMP, "missing")))
+
     def test_pick_none(self):
         self.assertEqual(netinfo.pick_ipv6([]), (None, "no_global_ipv6"))
 
@@ -142,7 +152,8 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(s["interval"], 120)
         self.assertEqual(s["ipv4_echo"], ["https://a.example", "https://b.example"])
         for bad in ({"interval": 5}, {"ipv4_mode": "x"}, {"ipv4_echo": ["http://plain.example"]},
-                    {"upnp_url": "https://router"}, {"ipv4_echo": ['https://x" onload=']}):
+                    {"upnp_url": "https://router"}, {"ipv4_echo": ['https://x" onload=']},
+                    {"local_resolver": "router.local"}, {"public_resolver": "1.1.1.1:99999"}):
             with self.assertRaises(store.ConfigError, msg=bad):
                 store.validate_settings(bad)
 
@@ -155,6 +166,8 @@ class EngineTests(unittest.TestCase):
         cls.port = free_port()
         cls.srv = mock_server.serve("::", cls.port)
         cls.base = "http://127.0.0.1:%d" % cls.port
+        cls.dns_local = mock_server.serve_dns("local")
+        cls.dns_public = mock_server.serve_dns("public")
 
     @classmethod
     def tearDownClass(cls):
@@ -177,14 +190,17 @@ class EngineTests(unittest.TestCase):
              "prio": 0, "disabled": False},
             {"id": "o1", "name": "other.example.com", "type": "A", "content": "198.51.100.1", "ttl": 3600,
              "prio": 0, "disabled": False}], "example.org": []},
-            echo4="80.187.10.20", echo6=NAS6, wan="", wan_status="Connected", fail={}, calls=[])
+            echo4="80.187.10.20", echo6=NAS6, wan="", wan_status="Connected", fail={}, calls=[],
+            rebind=False)
         self.if6 = os.path.join(TMP, "if_inet6")
         with open(self.if6, "w") as f:
             f.write(IF_INET6)
         with open(os.path.join(TMP, "ipv6_route"), "w") as f:
             f.write(ROUTE6)
         store.write_json(paths.DEV, {"ionos_api": self.base + "/dns", "if_inet6": self.if6,
-                                     "ipv6_route": os.path.join(TMP, "ipv6_route"), "streak_gap": 0})
+                                     "ipv6_route": os.path.join(TMP, "ipv6_route"), "streak_gap": 0,
+                                     "local_resolver": "127.0.0.1:%d" % self.dns_local,
+                                     "public_resolver": "127.0.0.1:%d" % self.dns_public})
         cfg = store.load_config()
         cfg["settings"].update({"ipv4_echo": [self.base + "/echo/ipv4"],
                                 "ipv6_echo": ["http://[::1]:%d/echo/ipv6" % self.port],
@@ -349,6 +365,42 @@ class EngineTests(unittest.TestCase):
         self.assertNotIn("supersecretvalue", blob)
         self.assertNotIn("pub.wrong", blob)
         self.assertEqual(oct(os.stat(os.path.join(paths.SECRETS, "acc000000001.json")).st_mode & 0o777), "0o600")
+
+    def test_resolution_ok(self):
+        engine.run()
+        st = self.state("AAAA")
+        self.assertFalse(st["rebind"])
+        self.assertEqual(st["dns"]["local"], [NAS6])
+        self.assertEqual(st["dns"]["public"], [NAS6])
+
+    def test_rebind_protection_detected_and_cleared(self):
+        self.mock(rebind=True)
+        engine.run()
+        st = self.state("AAAA")
+        self.assertTrue(st["rebind"])
+        self.assertEqual((st["dns"]["local"], st["dns"]["public"]), ([], [NAS6]))
+        self.assertIn("rebind_suspected", [e["ev"] for e in log.tail()])
+        self.mock(rebind=False)
+        engine.run()
+        self.assertFalse(self.state("AAAA")["rebind"])
+        self.assertIn("rebind_cleared", [e["ev"] for e in log.tail()])
+
+    def test_resolution_check_off(self):
+        self.set_settings(dns_check=False)
+        self.mock(rebind=True)
+        engine.run()
+        self.assertNotIn("rebind", self.state("AAAA"))
+
+    def test_dns_parser_nxdomain_and_nodata(self):
+        from advdns import dnsq
+        srv = ("127.0.0.1", self.dns_public)
+        self.assertEqual(dnsq.query(srv, "nothing.example.com", "AAAA"), ("nxdomain", []))
+        self.assertEqual(dnsq.query(srv, "other.example.com", "AAAA"), ("ok", []))
+        self.assertEqual(dnsq.query(srv, "other.example.com", "A"), ("ok", ["198.51.100.1"]))
+        self.assertEqual(dnsq.query(("127.0.0.1", free_port()), "x.example.com", "A", timeout=0.5), ("error", None))
+        self.assertEqual(dnsq.parse_server("[2001:db8::1]:5353"), ("2001:db8::1", 5353))
+        with self.assertRaises(ValueError):
+            dnsq.parse_server("router.local")
 
     def test_log_events(self):
         engine.run()

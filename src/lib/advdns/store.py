@@ -38,6 +38,12 @@ DEFAULT_SETTINGS = {
     "delete_after": 3,
     # DSM notifications to administrators.
     "notify": True,
+    # After an update, ask the router and a public resolver for the name and
+    # warn when the router hides the address (DNS rebind protection).
+    "dns_check": True,
+    # Resolver of the home network; empty: the default gateway (the router).
+    "local_resolver": "",
+    "public_resolver": "1.1.1.1",
 }
 
 RECORD_DEFAULTS = {
@@ -177,6 +183,18 @@ def validate_settings(new):
     if u and not (isinstance(u, str) and u.startswith("http://") and _url_ok(u, True)):
         raise ConfigError("invalid_upnp_url")
     out["upnp_url"] = u
+    from .dnsq import parse_server
+    for k in ("local_resolver", "public_resolver"):
+        v = str(out[k] or "").strip()
+        if v:
+            try:
+                parse_server(v)
+            except ValueError:
+                raise ConfigError("invalid_resolver")
+        out[k] = v
+    if not out["public_resolver"]:
+        out["public_resolver"] = DEFAULT_SETTINGS["public_resolver"]
+    out["dns_check"] = bool(out["dns_check"]) and out["dns_check"] not in ("0", "false")
     out["upnp"] = bool(out["upnp"]) and out["upnp"] not in ("0", "false")
     out["notify"] = bool(out["notify"]) and out["notify"] not in ("0", "false")
     return out

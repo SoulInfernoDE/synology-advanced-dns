@@ -18,7 +18,7 @@ import os
 import socket
 import time
 
-from . import log, netinfo, paths, store
+from . import dnsq, log, netinfo, paths, store
 from .providers import ProviderError, get_provider
 
 BACKOFF_MAX = 3600
@@ -192,6 +192,37 @@ def apply_one(prov, rec, rtype, action, value, ts, s, force, now):
         ts.update({"status": ts.get("_planned"), "published": "" if not cur else None})
 
 
+def resolvers(s, dev):
+    """(local, public) resolver addresses for the resolution check, or None."""
+    local = dev.get("local_resolver") or s.get("local_resolver") or \
+        dnsq.default_gateway_v4(dev.get("route_v4") or "/proc/net/route")
+    public = dev.get("public_resolver") or s.get("public_resolver")
+    try:
+        return (dnsq.parse_server(local) if local else None,
+                dnsq.parse_server(public) if public else None)
+    except ValueError:
+        return None, None
+
+
+def check_resolution(rec, rtype, ts, res):
+    """Ask the router and a public resolver for a published name and record
+    whether the router hides the address (DNS rebind protection)."""
+    local, public = res
+    if not local or not public:
+        ts.pop("rebind", None)
+        ts.pop("dns", None)
+        return
+    r = dnsq.rebind_check(rec["name"], rtype, local, public)
+    was = bool(ts.get("rebind"))
+    ts["dns"] = {"local": r["local"], "local_status": r["local_status"], "public": r["public"],
+                 "public_status": r["public_status"], "resolver": local[0]}
+    ts["rebind"] = r["rebind"]
+    if r["rebind"] and not was:
+        log.warn("rebind_suspected", name=rec["name"], type=rtype, resolver=local[0])
+    elif was and not r["rebind"] and r["local_status"] == "ok":
+        log.info("rebind_cleared", name=rec["name"], type=rtype, resolver=local[0])
+
+
 def run(force=False, only=None):
     """One full update run. Returns the summary stored in state["last"]."""
     with RunLock():
@@ -205,6 +236,7 @@ def run(force=False, only=None):
         provs = {}
         summary = {"t": int(now), "ok": 0, "changed": 0, "errors": 0, "skipped": 0}
         known = set()
+        res = resolvers(s, dev) if s.get("dns_check") else (None, None)
         for rec in cfg["records"]:
             rid = rec["id"]
             known.add(rid)
@@ -253,6 +285,11 @@ def run(force=False, only=None):
                 finally:
                     ts.pop("_planned", None)
                     ts["checked"] = int(now)
+                if ts.get("status") == "ok" and ts.get("published"):
+                    check_resolution(rec, rtype, ts, res)
+                else:
+                    ts.pop("rebind", None)
+                    ts.pop("dns", None)
         for rid in list(st["records"]):
             if rid not in known:
                 del st["records"][rid]

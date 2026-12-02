@@ -42,6 +42,7 @@
   "overview.records": "Einträge",
   "overview.checked": "Geprüft",
   "overview.retry_at": "Nächster Versuch: {time}",
+  "overview.rebind": "Der Router ({resolver}) beantwortet diesen Namen ohne Adresse, obwohl er im Internet aufgelöst wird. Vermutlich verbirgt sein DNS-Rebind-Schutz die Adresse vor den Geräten in Ihrem Netz. Tragen Sie den Namen als Ausnahme ein (siehe Hilfe).",
 
   "verdict.reachable": "erreichbar",
   "verdict.unreachable": "nicht erreichbar",
@@ -156,6 +157,13 @@
   "settings.theme_auto": "Wie das Betriebssystem",
   "settings.theme_light": "Hell",
   "settings.theme_dark": "Dunkel",
+  "settings.dns_title": "Auflösungsprüfung",
+  "settings.dns_check": "Veröffentlichte Namen über den Router und einen öffentlichen Resolver prüfen",
+  "settings.dns_check_help": "Warnt, wenn der DNS-Rebind-Schutz des Routers eine Adresse verbirgt, die im Internet stimmt.",
+  "settings.local_resolver": "Resolver des Heimnetzes",
+  "settings.local_resolver_auto": "der Router (Standard-Gateway)",
+  "settings.local_resolver_help": "IP-Adresse, optional mit :Port. Leer: das Standard-Gateway.",
+  "settings.public_resolver": "Öffentlicher Resolver",
 
   "log.refresh": "Aktualisieren",
   "log.time": "Zeit",
@@ -181,14 +189,11 @@
   "ev.account_deleted": "DNS-Konto {account} entfernt.",
   "ev.record_saved": "Eintrag {name} gespeichert.",
   "ev.record_removed": "Eintrag {name} aus Advanced DNS entfernt.",
-
   "ev.run_start_failed": "Die Aktualisierung konnte nicht gestartet werden.",
+  "ev.rebind_suspected": "{name}: Der Router {resolver} beantwortet den {type}-Eintrag ohne Adresse (DNS-Rebind-Schutz?), öffentliche Resolver kennen ihn.",
+  "ev.rebind_cleared": "{name}: Der Router {resolver} beantwortet den {type}-Eintrag wieder.",
+
   "err.run_start_failed": "Die Aktualisierung konnte nicht gestartet werden.",
-
-  "change.created": "angelegt",
-  "change.updated": "geändert",
-  "change.replaced": "ersetzt",
-
   "err.unknown": "Unbekannter Fehler.",
   "err.unknown_code": "Fehler: {code}",
   "err.network": "Keine Verbindung.",
@@ -241,6 +246,11 @@
   "err.upnp_http": "der Router hat die UPnP-Anfrage abgelehnt",
   "err.upnp_no_wan_service": "der Router meldet über UPnP keine WAN-Verbindung",
   "err.not_needed": "nicht nötig",
+  "err.invalid_resolver": "Ungültige Resolver-Adresse (IP-Adresse, optional mit :Port).",
+
+  "change.created": "angelegt",
+  "change.updated": "geändert",
+  "change.replaced": "ersetzt",
 
   "help.how.q": "Wie arbeitet Advanced DNS?",
   "help.how.a": "Alle paar Minuten liest es die eigene globale IPv6-Adresse der NAS und prüft, ob die öffentliche IPv4 aus dem Internet erreichbar ist. Das Ergebnis vergleicht es mit den Einträgen bei Ihrem DNS-Anbieter und ändert nur, was abweicht. Ohne Änderung meldet es sich erst wieder beim Anbieter, wenn die Einträge turnusmäßig neu gelesen werden.",
@@ -257,5 +267,7 @@
   "help.update_now.q": "Was macht „Jetzt aktualisieren“?",
   "help.update_now.a": "Es prüft die Adressen sofort und liest jeden Eintrag erneut beim Anbieter, auch solche, die nach einem Fehler warten.",
   "help.uninstall.q": "Was passiert beim Deinstallieren von Advanced DNS?",
-  "help.uninstall.a": "Die Einträge bei Ihrem DNS-Anbieter bleiben, wie sie sind. Wählen Sie im Deinstallationsdialog, die Daten zu löschen, werden Konfiguration und gespeicherte API-Schlüssel von der NAS entfernt."
+  "help.uninstall.a": "Die Einträge bei Ihrem DNS-Anbieter bleiben, wie sie sind. Wählen Sie im Deinstallationsdialog, die Daten zu löschen, werden Konfiguration und gespeicherte API-Schlüssel von der NAS entfernt.",
+  "help.rebind.q": "Geräte zu Hause finden den Namen nicht, von außen klappt es?",
+  "help.rebind.a": "Viele Router blockieren DNS-Antworten, die ins Heimnetz zeigen (DNS-Rebind-Schutz). Die eigene globale IPv6-Adresse der NAS zählt als Heimnetz, also beantwortet der Router den Namen ohne Adresse, während das Internet ihn richtig sieht. Advanced DNS erkennt das und zeigt eine Warnung. FRITZ!Box: Heimnetz › Netzwerk › Netzwerkeinstellungen › DNS-Rebind-Schutz, den Namen als Ausnahme eintragen. dnsmasq: rebind-domain-ok=/Name/; Unbound: private-domain: \"Name\"."
 }
