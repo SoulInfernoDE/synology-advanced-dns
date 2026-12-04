@@ -197,29 +197,30 @@ def resolvers(s, dev):
     local = dev.get("local_resolver") or s.get("local_resolver") or \
         dnsq.default_gateway_v4(dev.get("route_v4") or "/proc/net/route")
     public = dev.get("public_resolver") or s.get("public_resolver")
+    control = dev.get("dns_control", dnsq.CONTROL_NAME)
     try:
         return (dnsq.parse_server(local) if local else None,
-                dnsq.parse_server(public) if public else None)
+                dnsq.parse_server(public) if public else None, control)
     except ValueError:
-        return None, None
+        return None, None, None
 
 
 def check_resolution(rec, rtype, ts, res):
     """Ask the router and a public resolver for a published name and record
     whether the router hides the address (DNS rebind protection)."""
-    local, public = res
+    local, public = res[0], res[1]
     if not local or not public:
         ts.pop("rebind", None)
         ts.pop("dns", None)
         return
-    r = dnsq.rebind_check(rec["name"], rtype, local, public)
+    r = dnsq.rebind_check(rec["name"], rtype, local, public, control=res[2])
     was = bool(ts.get("rebind"))
     ts["dns"] = {"local": r["local"], "local_status": r["local_status"], "public": r["public"],
-                 "public_status": r["public_status"], "resolver": local[0]}
+                 "public_status": r["public_status"], "resolver": local[0], "local_no_type": r["local_no_type"]}
     ts["rebind"] = r["rebind"]
     if r["rebind"] and not was:
         log.warn("rebind_suspected", name=rec["name"], type=rtype, resolver=local[0])
-    elif was and not r["rebind"] and r["local_status"] == "ok":
+    elif was and not r["rebind"] and r["local"]:
         log.info("rebind_cleared", name=rec["name"], type=rtype, resolver=local[0])
 
 
@@ -236,7 +237,7 @@ def run(force=False, only=None):
         provs = {}
         summary = {"t": int(now), "ok": 0, "changed": 0, "errors": 0, "skipped": 0}
         known = set()
-        res = resolvers(s, dev) if s.get("dns_check") else (None, None)
+        res = resolvers(s, dev) if s.get("dns_check") else (None, None, None)
         for rec in cfg["records"]:
             rid = rec["id"]
             known.add(rid)

@@ -104,14 +104,21 @@ def main():
     mock_server.STATE.update({"key": "pub.devkey", "echo4": "80.187.10.20", "echo6": "2a02:8108:1234:5600::99",
                               "zones": {"example.com": [
                                   {"id": "a1", "name": "git.example.com", "type": "A", "content": "80.187.10.20",
-                                   "ttl": 60, "prio": 0, "disabled": False}], "example.org": []}})
+                                   "ttl": 60, "prio": 0, "disabled": False}],
+                                  "example.org": [
+                                      {"id": "c4", "name": "control.example.org", "type": "A", "content": "198.51.100.53",
+                                       "ttl": 60, "prio": 0, "disabled": False},
+                                      {"id": "c6", "name": "control.example.org", "type": "AAAA",
+                                       "content": "2a02:8108:ffff::53", "ttl": 60, "prio": 0, "disabled": False}]},
+                              "rebind_skip": ["control.example.org"]})
     dns_local = mock_server.serve_dns("local")
     dns_public = mock_server.serve_dns("public")
     prepare(mock_port)
     dev = os.path.join(VAR, "dev.json")
     with open(dev) as f:
         d = json.load(f)
-    d.update({"local_resolver": "127.0.0.1:%d" % dns_local, "public_resolver": "127.0.0.1:%d" % dns_public})
+    d.update({"local_resolver": "127.0.0.1:%d" % dns_local, "public_resolver": "127.0.0.1:%d" % dns_public,
+              "dns_control": "control.example.org"})
     with open(dev, "w") as f:
         json.dump(d, f)
     os.environ.update({"ADVDNS_VAR": VAR, "ADVDNS_PKG": "AdvancedDNS",

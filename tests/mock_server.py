@@ -7,12 +7,13 @@
   /_mock                 GET: whole state as JSON; POST: merge JSON into it
                          ({"zones":..., "echo4":..., "echo6":..., "wan":...,
                            "fail":{"<METHOD> <path prefix>": status}, "key":...,
-                           "rebind": true/false})
+                           "rebind": true/false, "rebind_skip": [names],
+                           "aaaa_filter": true/false})
   serve_dns(role, ...)   UDP DNS answering from the zones; role "local"
                          plays the router and, with "rebind": true, answers
                          A/AAAA without data (DNS rebind protection)
 
-Usage: mock_server.py [--host 127.0.0.1] [--port 8053]
+Usage: mock_server.py [--host 127.0.0.1] [--port 8053] [--dns-local P] [--dns-public P]
 Only for tests; never expose it to a network you do not control.
 """
 
@@ -199,7 +200,8 @@ def dns_answer(query, role):
     name = ".".join(labels).lower()
     with LOCK:
         recs = [r for z in STATE["zones"].values() for r in z if r["name"] == name and not r.get("disabled")]
-        hide = role == "local" and STATE.get("rebind")
+        hide = role == "local" and STATE.get("rebind") and name not in STATE.get("rebind_skip", [])
+        hide = hide or (role == "local" and STATE.get("aaaa_filter") and qtype == 28)
     if not recs:
         return struct.pack(">HHHHHH", qid, 0x8183, 1, 0, 0, 0) + question
     tname = {1: "A", 28: "AAAA"}.get(qtype)
@@ -257,6 +259,12 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8053)
+    ap.add_argument("--dns-local", type=int, default=0, help="UDP port of the mock router resolver")
+    ap.add_argument("--dns-public", type=int, default=0, help="UDP port of the mock public resolver")
     a = ap.parse_args()
+    if a.dns_local:
+        serve_dns("local", a.host, a.dns_local)
+    if a.dns_public:
+        serve_dns("public", a.host, a.dns_public)
     print("mock on http://%s:%d" % (a.host, a.port), flush=True)
     make_server(a.host, a.port).serve_forever()

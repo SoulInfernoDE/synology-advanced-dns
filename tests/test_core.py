@@ -192,7 +192,15 @@ class EngineTests(unittest.TestCase):
             {"id": "o1", "name": "other.example.com", "type": "A", "content": "198.51.100.1", "ttl": 3600,
              "prio": 0, "disabled": False}], "example.org": []},
             echo4="80.187.10.20", echo6=NAS6, wan="", wan_status="Connected", fail={}, calls=[],
-            rebind=False)
+            rebind=False, aaaa_filter=False, rebind_skip=["control.example.org"])
+        # Control name outside the "home network" for the rebind check.
+        zones = self.mock()["zones"]
+        zones["example.org"] = [
+            {"id": "c4", "name": "control.example.org", "type": "A", "content": "198.51.100.53", "ttl": 60,
+             "prio": 0, "disabled": False},
+            {"id": "c6", "name": "control.example.org", "type": "AAAA", "content": "2a02:8108:ffff::53", "ttl": 60,
+             "prio": 0, "disabled": False}]
+        self.mock(zones=zones)
         self.if6 = os.path.join(TMP, "if_inet6")
         with open(self.if6, "w") as f:
             f.write(IF_INET6)
@@ -201,7 +209,8 @@ class EngineTests(unittest.TestCase):
         store.write_json(paths.DEV, {"ionos_api": self.base + "/dns", "if_inet6": self.if6,
                                      "ipv6_route": os.path.join(TMP, "ipv6_route"), "streak_gap": 0,
                                      "local_resolver": "127.0.0.1:%d" % self.dns_local,
-                                     "public_resolver": "127.0.0.1:%d" % self.dns_public})
+                                     "public_resolver": "127.0.0.1:%d" % self.dns_public,
+                                     "dns_control": "control.example.org"})
         cfg = store.load_config()
         cfg["settings"].update({"ipv4_echo": [self.base + "/echo/ipv4"],
                                 "ipv6_echo": ["http://[::1]:%d/echo/ipv6" % self.port],
@@ -385,6 +394,23 @@ class EngineTests(unittest.TestCase):
         engine.run()
         self.assertFalse(self.state("AAAA")["rebind"])
         self.assertIn("rebind_cleared", [e["ev"] for e in log.tail()])
+
+    def test_resolver_without_aaaa_is_no_rebind(self):
+        # A forwarder that returns no AAAA records at all must not be reported
+        # as rebind protection (seen with the Docker gateway of Virtual DSM).
+        self.mock(aaaa_filter=True)
+        engine.run()
+        st = self.state("AAAA")
+        self.assertFalse(st["rebind"])
+        self.assertTrue(st["dns"]["local_no_type"])
+        self.assertNotIn("rebind_suspected", [e["ev"] for e in log.tail()])
+        # From rebind to "no AAAA at all": no "answers again" message.
+        self.mock(aaaa_filter=False, rebind=True)
+        engine.run(force=True)
+        self.assertTrue(self.state("AAAA")["rebind"])
+        self.mock(aaaa_filter=True, rebind=False)
+        engine.run(force=True)
+        self.assertNotIn("rebind_cleared", [e["ev"] for e in log.tail()])
 
     def test_resolution_check_off(self):
         self.set_settings(dns_check=False)

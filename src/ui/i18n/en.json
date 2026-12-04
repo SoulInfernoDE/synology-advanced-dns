@@ -41,6 +41,7 @@
   "overview.hint_no_router": "The router does not report its WAN address. In a FRITZ!Box enable Home Network › Network › Network Settings › \"Transmit status information over UPnP\", or set the IPv4 connection in Settings by hand. Until then A records are left as they are.",
   "overview.records": "Records",
   "overview.checked": "Checked",
+  "overview.local_no_type": "Resolution check skipped: the router ({resolver}) returns no {type} records at all, not even for other names.",
   "overview.retry_at": "Next try: {time}",
   "overview.rebind": "The router ({resolver}) answers this name without an address, although it resolves on the internet. Its DNS rebind protection probably hides it from devices in your network. Add the name as an exception (see Help).",
 

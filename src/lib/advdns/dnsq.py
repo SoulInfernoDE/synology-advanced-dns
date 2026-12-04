@@ -16,6 +16,11 @@ import struct
 
 TYPES = {"A": 1, "AAAA": 28}
 
+# A name outside the home network with A and AAAA records. If the router
+# cannot resolve it either, an empty answer is no sign of rebind protection
+# (e.g. a forwarder that filters AAAA records).
+CONTROL_NAME = "one.one.one.one"
+
 
 def parse_server(text, default_port=53):
     """'192.168.178.1', '192.168.178.1:5353', '[2001:db8::1]:53' -> (ip, port)."""
@@ -125,13 +130,21 @@ def default_gateway_v4(path="/proc/net/route"):
     return None
 
 
-def rebind_check(name, rtype, local, public, timeout=3.0):
+def rebind_check(name, rtype, local, public, timeout=3.0, control=CONTROL_NAME):
     """Compare the router's answer with a public resolver's answer.
 
     Returns a dict with both answers and "rebind": True when the public
-    resolver knows addresses but the router answers NOERROR without any:
-    the typical sign of DNS rebind protection."""
+    resolver knows addresses but the router answers NOERROR without any -
+    the typical sign of DNS rebind protection - and the router does answer
+    the same record type for a name outside the home network (control).
+    "local_no_type": True when the router returns that record type for no
+    name at all; then nothing can be concluded."""
     ls, la = query(local, name, rtype, timeout) if local else ("error", None)
     ps, pa = query(public, name, rtype, timeout) if public else ("error", None)
+    suspect = ps == "ok" and bool(pa) and ls == "ok" and la == []
+    no_type = False
+    if suspect and control:
+        cs, ca = query(local, control, rtype, timeout)
+        no_type = not (cs == "ok" and ca)
     return {"local": la, "local_status": ls, "public": pa, "public_status": ps,
-            "rebind": ps == "ok" and bool(pa) and ls == "ok" and la == []}
+            "rebind": suspect and not no_type, "local_no_type": no_type}

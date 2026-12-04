@@ -41,6 +41,7 @@
   "overview.hint_no_router": "Der Router meldet seine WAN-Adresse nicht. In einer FRITZ!Box „Heimnetz › Netzwerk › Netzwerkeinstellungen › Statusinformationen über UPnP übertragen“ einschalten oder die IPv4-Verbindung in den Einstellungen von Hand festlegen. Bis dahin bleiben A-Einträge unverändert.",
   "overview.records": "Einträge",
   "overview.checked": "Geprüft",
+  "overview.local_no_type": "Auflösungsprüfung übersprungen: Der Router ({resolver}) liefert überhaupt keine {type}-Einträge, auch nicht für fremde Namen.",
   "overview.retry_at": "Nächster Versuch: {time}",
   "overview.rebind": "Der Router ({resolver}) beantwortet diesen Namen ohne Adresse, obwohl er im Internet aufgelöst wird. Vermutlich verbirgt sein DNS-Rebind-Schutz die Adresse vor den Geräten in Ihrem Netz. Tragen Sie den Namen als Ausnahme ein (siehe Hilfe).",
 

@@ -350,6 +350,8 @@
       value ? el("div", { class: "mono" }, anon(value)) : null,
       s.status === "error" ? el("div", { class: "warn-text" }, errText(s.error)) : null,
       s.rebind ? el("div", { class: "warn-text" }, anon(t("overview.rebind", { resolver: (s.dns || {}).resolver || "" }))) : null,
+      (s.dns || {}).local_no_type ? el("div", { class: "muted" }, anon(t("overview.local_no_type",
+        { resolver: s.dns.resolver || "", type: rtype }))) : null,
       s.next_try ? el("div", { class: "muted" }, t("overview.retry_at", { time: fmtDate(s.next_try) })) : null);
   }
 
