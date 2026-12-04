@@ -8,6 +8,9 @@
   "tab.log": "Protokoll",
   "tab.help": "Hilfe",
 
+  "col.aaaa": "AAAA (IPv6)",
+  "col.a": "A (IPv4)",
+
   "common.loading": "Wird geladen …",
   "common.never": "noch nie",
   "common.ago_s": "vor {n} s",

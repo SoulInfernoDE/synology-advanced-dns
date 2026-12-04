@@ -382,13 +382,13 @@
     out.push(el("section", { class: "panel" },
       el("h2", null, t("overview.connection")),
       el("dl", { class: "facts" },
+        el("dt", null, t("overview.ipv4_verdict")), el("dd", null,
+          net.checked ? [pill(vKind, t("verdict." + verdict)), " ", tOr("reason." + net.reason, net.reason || "")] : "–"),
         el("dt", null, t("overview.ipv6_local")), el("dd", { class: "mono" }, anon(local) || t("overview.none")),
         el("dt", null, t("overview.ipv6_outside")), el("dd", { class: "mono" }, anon(net.ipv6_outside) || t("overview.none")),
         el("dt", null, t("overview.ipv4_outside")), el("dd", { class: "mono" }, anon(net.ipv4) || t("overview.none")),
         el("dt", null, t("overview.router_wan")), el("dd", { class: "mono" },
-          router.ok ? (anon(router.wan) || t("overview.router_no_ipv4")) : router.error ? tOr("err." + router.error, router.error) : "–"),
-        el("dt", null, t("overview.ipv4_verdict")), el("dd", null,
-          net.checked ? [pill(vKind, t("verdict." + verdict)), " ", tOr("reason." + net.reason, net.reason || "")] : "–")),
+          router.ok ? (anon(router.wan) || t("overview.router_no_ipv4")) : router.error ? tOr("err." + router.error, router.error) : "–")),
       verdict === "unknown" && net.reason === "no_router_info" ? notice("info", t("overview.hint_no_router")) : null));
 
     // Records
@@ -397,7 +397,7 @@
       out.push(el("section", { class: "panel" },
         el("h2", null, t("overview.records")),
         el("div", { class: "table-wrap" }, el("table", { class: "table" },
-          el("thead", null, el("tr", null, el("th", null, t("records.name")), el("th", null, "AAAA"), el("th", null, "A"),
+          el("thead", null, el("tr", null, el("th", null, t("records.name")), el("th", null, t("col.aaaa")), el("th", null, t("col.a")),
             el("th", null, t("overview.checked")))),
           el("tbody", null, d.records.map((r) => {
             const rs = st2[r.id] || {};
@@ -448,7 +448,7 @@
     }
     out.push(el("div", { class: "table-wrap" }, el("table", { class: "table" },
       el("thead", null, el("tr", null, el("th", null, t("records.name")), el("th", null, t("records.account")),
-        el("th", null, "AAAA"), el("th", null, "A"), el("th", null, "TTL"), el("th", null, ""))),
+        el("th", null, t("col.aaaa")), el("th", null, t("col.a")), el("th", null, "TTL"), el("th", null, ""))),
       el("tbody", null, d.records.map((r) => el("tr", null,
         el("td", null, el("strong", null, anon(r.name)), r.enabled ? null : el("div", null, pill("", t("records.disabled")))),
         el("td", null, accountName(r.account)),
@@ -567,13 +567,13 @@
         rec ? null : el("div", { class: "field" }, el("label", null, t("records.hosts_title")), hostBox),
         rec ? null : field(t("records.names_more"), name, t("records.names_help")),
         enabled.node,
-        el("h3", null, "AAAA (IPv6)"),
+        el("h3", null, t("col.aaaa")),
         aaaa.node,
         field(t("records.v6_source"), source, addrList),
         el("details", { class: "advanced", open: r.ipv6_iid ? true : null },
           el("summary", null, t("common.advanced")),
           field(t("records.iid"), iid, t("records.iid_help"))),
-        el("h3", null, "A (IPv4)"),
+        el("h3", null, t("col.a")),
         field(t("records.a_mode"), aMode, t("records.a_help")),
         field(t("records.unreach"), unreach, t("records.unreach_help")),
         field("TTL", ttl, t("records.ttl_help")),
