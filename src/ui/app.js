@@ -384,11 +384,11 @@
       el("dl", { class: "facts" },
         el("dt", null, t("overview.ipv4_verdict")), el("dd", null,
           net.checked ? [pill(vKind, t("verdict." + verdict)), " ", tOr("reason." + net.reason, net.reason || "")] : "–"),
-        el("dt", null, t("overview.ipv6_local")), el("dd", { class: "mono" }, anon(local) || t("overview.none")),
-        el("dt", null, t("overview.ipv6_outside")), el("dd", { class: "mono" }, anon(net.ipv6_outside) || t("overview.none")),
-        el("dt", null, t("overview.ipv4_outside")), el("dd", { class: "mono" }, anon(net.ipv4) || t("overview.none")),
         el("dt", null, t("overview.router_wan")), el("dd", { class: "mono" },
-          router.ok ? (anon(router.wan) || t("overview.router_no_ipv4")) : router.error ? tOr("err." + router.error, router.error) : "–")),
+          router.ok ? (anon(router.wan) || t("overview.router_no_ipv4")) : router.error ? tOr("err." + router.error, router.error) : "–"),
+        el("dt", null, t("overview.ipv4_outside")), el("dd", { class: "mono" }, anon(net.ipv4) || t("overview.none")),
+        el("dt", null, t("overview.ipv6_local")), el("dd", { class: "mono" }, anon(local) || t("overview.none")),
+        el("dt", null, t("overview.ipv6_outside")), el("dd", { class: "mono" }, anon(net.ipv6_outside) || t("overview.none"))),
       verdict === "unknown" && net.reason === "no_router_info" ? notice("info", t("overview.hint_no_router")) : null));
 
     // Records
