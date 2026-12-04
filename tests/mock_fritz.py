@@ -183,6 +183,11 @@ class H(BaseHTTPRequestHandler):
                     STATE["web_tfa_ok"] = bool(ok)
                     return self._send(200, json.dumps({"done": bool(ok), "active": True}), "application/json")
                 return self._send(200, "{}", "application/json")
+            if u.path == "/index.lua":
+                return self._send(200, '<html><script>main.init({"sid":"x","pages":{"overview":{"lua":"overview.lua"},'
+                                       '"netSet2":{"lua":"net/network_settings.lua"},"portoverview":{"lua":"internet/'
+                                       'port_fw.lua"}},"menu":{"netSet2":{"txt":"Netzwerkeinstellungen","par":"net"},'
+                                       '"overview":{"txt":"\u00dcbersicht"}}});</script></html>', "text/html")
             if u.path == "/data.lua":
                 return self._send(200, json.dumps(self._data(f)), "application/json")
         self._send(404)
@@ -192,7 +197,7 @@ class H(BaseHTTPRequestHandler):
         devs = STATE["devices"]
         if page == "portoverview":
             return {"data": {"devices": [d for d in devs if d["rules"]]}}
-        if page == "netSet":
+        if page == "netSet2":
             return {"data": {"dnsRebind": {"enabled": True, "exceptions": "secret.example"}, "upnp": {"status": 0}}}
         if page != "port_edit":
             return {"data": {}}

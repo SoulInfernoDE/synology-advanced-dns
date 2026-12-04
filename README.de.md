@@ -186,7 +186,7 @@ tools/render-icons.sh         # PNG-Icons aus assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 47 Tests, IONOS-API und DNS als Mock, ohne Netz
+python3 -m unittest discover -s tests -v   # 48 Tests, IONOS-API und DNS als Mock, ohne Netz
 python3 tests/check_i18n.py                # Übersetzungskataloge
 python3 tests/dev_env.py 8098              # Oberfläche mit Mock-Daten auf http://127.0.0.1:8098
 ```

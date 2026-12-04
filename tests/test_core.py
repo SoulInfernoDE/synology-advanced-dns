@@ -709,9 +709,22 @@ class FritzTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(RT, "jobs", jid + ".code")))
 
     def test_page_fields_names_only(self):
-        names = self.box().page_fields("netSet")
-        self.assertIn("data.dnsRebind.exceptions", names)
-        self.assertNotIn("secret.example", json.dumps(names))
+        d = self.box().diagnose_network_page()
+        self.assertEqual(list(d["fields"]), ["netSet2"])
+        self.assertIn("data.dnsRebind.exceptions", d["fields"]["netSet2"])
+        self.assertIn("netSet2 | net/network_settings.lua | Netzwerkeinstellungen", d["net_pages"])
+        self.assertNotIn("secret.example", json.dumps(d))
+        _, r = cgi_call({"action": "fritz_fields"})
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["pages_total"], 3)
+
+    def test_page_list_from_object_literal(self):
+        from advdns import fritz
+        b = self.box()
+        b.web.shell = lambda: ('main.init({sid:"x",pages:{netSet:{lua:"net/network_settings.lua"}},'
+                               'menu:{netSet:{txt:"Netzwerkeinstellungen"}}})')
+        self.assertEqual(b.pages()["netSet"], {"lua": "net/network_settings.lua", "js": "",
+                                               "txt": "Netzwerkeinstellungen"})
 
     def test_cgi_job_and_secrets(self):
         _, d = cgi_call({"action": "fritz_get"})

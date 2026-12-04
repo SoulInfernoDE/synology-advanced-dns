@@ -862,9 +862,15 @@
         button(t("fritz.fields_button"), {
           small: true, onclick: async () => {
             fill(fieldsBox, el("p", { class: "loading" }, t("common.loading")));
-            const f = await api("fritz_fields", { page: "netSet" });
-            fill(fieldsBox, f.ok ? [el("p", { class: "help" }, t("fritz.fields_help")), el("pre", { class: "log" }, f.fields.join("\n"))]
-              : notice("error", errText(f.error, f.detail)));
+            const f = await api("fritz_fields", {});
+            if (!f.ok) {
+              fill(fieldsBox, notice("error", errText(f.error, f.detail)));
+              return;
+            }
+            const lines = ["pages: " + f.pages_total, "", "net pages:"].concat(f.net_pages, [""]);
+            for (const [pid, names] of Object.entries(f.fields || {})) lines.push("== " + pid, ...names, "");
+            if (!Object.keys(f.fields || {}).length) lines.push(t("fritz.fields_none"));
+            fill(fieldsBox, el("p", { class: "help" }, t("fritz.fields_help")), el("pre", { class: "log" }, lines.join("\n")));
           }
         })),
       fieldsBox);

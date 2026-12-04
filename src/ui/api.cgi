@@ -420,19 +420,17 @@ def act_fritz_check(p):
 
 
 def act_fritz_fields(p):
-    """Diagnosis: the field NAMES (never values) of a page of the web interface."""
-    page = p.get("page") or ""
-    if not re.match(r"^[A-Za-z0-9_]{1,32}$", page):
-        fail("bad_request")
+    """Diagnosis: find the network settings page and list the NAMES (never
+    values) of its fields."""
     try:
         box = fritzcfg.open_box()
         try:
-            names = box.page_fields(page)
+            result = box.diagnose_network_page()
         finally:
             box.close()
     except fritz.FritzError as e:
         _fritz_fail(e)
-    respond({"ok": True, "page": page, "fields": names})
+    respond(dict(result, ok=True))
 
 
 def act_fritz_job_start(p):

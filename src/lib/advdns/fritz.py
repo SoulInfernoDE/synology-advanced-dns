@@ -413,6 +413,12 @@ class Web:
             raise FritzError("fritz_bad_answer")
         return ans if isinstance(ans, dict) else {}
 
+    def shell(self):
+        """The logged-in start page (it carries the page list of the menu)."""
+        self.login()
+        raw = self._post("/index.lua", {"sid": self.sid})
+        return raw.decode("utf-8", "replace")
+
     def close(self):
         if self.sid:
             try:
@@ -582,6 +588,62 @@ class Box:
         else:
             walk(ans, "")
         return sorted(names)[:400]
+
+    def pages(self):
+        """Page ids of the web interface with their script and menu text:
+        {pid: {"lua": ..., "txt": ...}} (read from the logged-in start page)."""
+        html = self.web.shell()
+
+        def obj(key):
+            m = re.search(r'"%s"\s*:\s*\{' % key, html)
+            if not m:
+                return {}
+            i, depth = m.end() - 1, 0
+            for j in range(i, min(len(html), i + 2000000)):
+                c = html[j]
+                if c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                    if depth == 0:
+                        try:
+                            v = json.loads(html[i:j + 1])
+                        except ValueError:
+                            return {}
+                        return v if isinstance(v, dict) else {}
+            return {}
+        pages, menu = obj("pages"), obj("menu")
+        if not pages:
+            # Not plain JSON (e.g. a JavaScript object literal): pick the
+            # entries by pattern instead.
+            for pid, lua in re.findall(r'"?([A-Za-z0-9_]{2,40})"?\s*:\s*\{\s*"?lua"?\s*:\s*"([^"]{1,120})"', html):
+                pages[pid] = {"lua": lua}
+        if not menu:
+            for pid, txt in re.findall(r'"?([A-Za-z0-9_]{2,40})"?\s*:\s*\{[^{}]{0,400}?"?txt"?\s*:\s*"([^"]{1,80})"', html):
+                menu.setdefault(pid, {"txt": txt})
+        out = {}
+        for pid in set(pages) | set(menu):
+            p = pages.get(pid) if isinstance(pages.get(pid), dict) else {}
+            m = menu.get(pid) if isinstance(menu.get(pid), dict) else {}
+            out[str(pid)[:64]] = {"lua": str(p.get("lua") or "")[:120], "js": str(p.get("js") or "")[:120],
+                                  "txt": str(m.get("txt") or "")[:80]}
+        return out
+
+    def diagnose_network_page(self):
+        """Find the page "Network settings" (DNS rebind protection) and list
+        the names of its fields - never values - to add the rebind
+        exceptions safely. Read only, like opening the page."""
+        pages = self.pages()
+        hits = []
+        for pid, p in pages.items():
+            text = " ".join((pid, p["lua"], p["js"], p["txt"])).lower()
+            if re.search(r"netzwerkeinstellung|network settings|rebind|netset|net_set|netsettings", text):
+                hits.append(pid)
+        hits = sorted(hits)[:4]
+        return {"pages_total": len(pages),
+                "net_pages": sorted("%s | %s | %s" % (pid, p["lua"] or p["js"], p["txt"]) for pid, p in pages.items()
+                                    if "net" in (pid + p["lua"] + p["js"]).lower())[:60],
+                "fields": {pid: self.page_fields(pid) for pid in hits}}
 
     # changing
 
