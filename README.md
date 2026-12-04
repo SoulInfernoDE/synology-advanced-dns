@@ -36,6 +36,11 @@ detects this and leaves the A record out, or removes it.
   NAS's own global IPv6 counts as home network: devices at home then get no
   address although the record is right. Advanced DNS warns and explains the
   exception to set (FRITZ!Box: *DNS Rebind Protection*).
+- **Lets the disks sleep**: the service keeps its working state in RAM
+  (`/dev/shm`) and writes to the data volume only when something changes (a
+  new address, a status or an error). Measured in Virtual DSM: 0 bytes
+  written to the disks over several quiet check intervals. Checks themselves
+  only use the network.
 - **Retries with backoff** (1 → 60 minutes, `Retry-After` honoured; 6 hours
   for a rejected key) and DSM notifications on errors and removals.
 - **Status and log in DSM**: overview of the connection and every record,
@@ -135,7 +140,7 @@ tools/render-icons.sh         # PNG icons from assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 34 tests, mock IONOS API and DNS, no network
+python3 -m unittest discover -s tests -v   # 36 tests, mock IONOS API and DNS, no network
 python3 tests/check_i18n.py                # translation catalogs
 python3 tests/dev_env.py 8098              # UI with mock data on http://127.0.0.1:8098
 ```

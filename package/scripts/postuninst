@@ -1,2 +1,7 @@
 #!/bin/sh
+# Remove the package's directory in RAM (state, lock, trigger; no secrets).
+# Not on upgrades: the new version keeps using it.
+if [ "${SYNOPKG_PKG_STATUS}" != "UPGRADE" ]; then
+  rm -rf "/dev/shm/advdns-${SYNOPKG_PKGNAME:-AdvancedDNS}"
+fi
 exit 0

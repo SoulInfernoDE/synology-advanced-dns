@@ -28,6 +28,10 @@ sys.path.insert(0, HERE)
 TMP = tempfile.mkdtemp(prefix="advdns-test-")
 atexit.register(shutil.rmtree, TMP, True)
 os.environ["ADVDNS_VAR"] = TMP
+RT = tempfile.mkdtemp(prefix="advdns-rt-")
+os.chmod(RT, 0o700)
+atexit.register(shutil.rmtree, RT, True)
+os.environ["ADVDNS_RUNTIME"] = RT
 os.environ["ADVDNS_PKG"] = "AdvancedDNS-test"
 
 from advdns import engine, log, netinfo, paths, store  # noqa: E402
@@ -182,9 +186,10 @@ class EngineTests(unittest.TestCase):
         return self.mock()["zones"][zone]
 
     def setUp(self):
-        for f in os.listdir(TMP):
-            p = os.path.join(TMP, f)
-            shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
+        for d in (TMP, RT):
+            for f in os.listdir(d):
+                p = os.path.join(d, f)
+                shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
         paths.init_dirs()
         self.mock(key=self.KEY, zones={"example.com": [
             {"id": "a1", "name": "git.example.com", "type": "A", "content": "80.187.10.20", "ttl": 60,
@@ -429,6 +434,42 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             dnsq.parse_server("router.local")
 
+    def test_quiet_runs_do_not_write_the_data_volume(self):
+        # Disk sleep: once nothing changes, a run writes only to RAM (runtime
+        # dir); state.json, the log and the data folders stay untouched.
+        self.set_settings(upnp=False)  # verdict "unknown": nothing to remove
+        engine.run()
+        engine.run()
+
+        def snapshot():
+            out = {}
+            for root, dirs, files in os.walk(TMP):
+                for n in dirs + files:
+                    st = os.stat(os.path.join(root, n))
+                    out[os.path.join(root, n)] = (st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+            st = os.stat(TMP)
+            out[TMP] = (st.st_mtime_ns, st.st_ctime_ns)
+            return out
+
+        before = snapshot()
+        rt_before = os.stat(os.path.join(RT, "state.json")).st_mtime_ns
+        import time as _t
+        _t.sleep(0.05)
+        for _ in range(3):
+            engine.run()
+        self.assertEqual(snapshot(), before)
+        self.assertNotEqual(os.stat(os.path.join(RT, "state.json")).st_mtime_ns, rt_before)
+        # A real change is written to the data volume.
+        with open(self.if6, "w") as f:
+            f.write(IF_INET6.replace(NAS6_HEX[:16], "2a028108beef0001"))
+        engine.run()
+        self.assertNotEqual(snapshot()[paths.STATE], before[paths.STATE])
+
+    def test_lasting_dslite_stops_changing_state(self):
+        for _ in range(25):
+            engine.run()
+        self.assertEqual(store.load_state()["net"]["streak"], 20)
+
     def test_log_events(self):
         engine.run()
         evs = [e["ev"] for e in log.tail()]
@@ -440,9 +481,10 @@ class CgiTests(unittest.TestCase):
     """api.cgi run like DSM runs it, with tests/fake_authenticate.cgi."""
 
     def setUp(self):
-        for f in os.listdir(TMP):
-            p = os.path.join(TMP, f)
-            shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
+        for d in (TMP, RT):
+            for f in os.listdir(d):
+                p = os.path.join(d, f)
+                shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
         paths.init_dirs()
         with open(os.path.join(TMP, "group"), "w") as f:
             f.write("administrators:x:101:admin\n")
@@ -455,6 +497,7 @@ class CgiTests(unittest.TestCase):
     def call(self, body, user="admin", csrf="1", method="POST"):
         data = json.dumps(body).encode()
         env = {"PATH": os.environ.get("PATH", ""), "ADVDNS_VAR": TMP, "ADVDNS_PKG": "AdvancedDNS-test",
+               "ADVDNS_RUNTIME": RT,
                "ADVDNS_AUTH_CGI": os.path.join(HERE, "fake_authenticate.cgi"),
                "ADVDNS_GROUP_FILE": os.path.join(TMP, "group"), "REQUEST_METHOD": method,
                "CONTENT_LENGTH": str(len(data)), "HTTP_X_ADVDNS": csrf, "HTTP_X_SYNO_TOKEN": "t",

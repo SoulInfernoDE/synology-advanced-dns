@@ -40,6 +40,11 @@ den A-Eintrag weg oder entfernt ihn.
   und die eigene globale IPv6 der NAS zählt als Heimnetz: Geräte zu Hause
   bekommen dann keine Adresse, obwohl der Eintrag stimmt. Advanced DNS warnt
   und nennt die nötige Ausnahme (FRITZ!Box: *DNS-Rebind-Schutz*).
+- **Lässt die Festplatten schlafen**: Der Dienst hält seinen Arbeitszustand
+  im Arbeitsspeicher (`/dev/shm`) und schreibt nur dann auf das Datenvolume,
+  wenn sich etwas ändert (neue Adresse, Status oder Fehler). In Virtual DSM
+  gemessen: 0 Bytes auf die Platten über mehrere ruhige Prüfintervalle. Die
+  Prüfungen selbst nutzen nur das Netzwerk.
 - **Wiederholungen mit Backoff** (1 → 60 Minuten, `Retry-After` wird
   beachtet; 6 Stunden bei abgelehntem Schlüssel) und DSM-Benachrichtigungen
   bei Fehlern und Entfernungen.
@@ -149,7 +154,7 @@ tools/render-icons.sh         # PNG-Icons aus assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 34 Tests, IONOS-API und DNS als Mock, ohne Netz
+python3 -m unittest discover -s tests -v   # 36 Tests, IONOS-API und DNS als Mock, ohne Netz
 python3 tests/check_i18n.py                # Übersetzungskataloge
 python3 tests/dev_env.py 8098              # Oberfläche mit Mock-Daten auf http://127.0.0.1:8098
 ```

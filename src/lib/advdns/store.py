@@ -270,8 +270,26 @@ def has_secret(account_id):
 
 # --- State -------------------------------------------------------------------
 
+# State keys that change on every check (times, raw answers). They are kept
+# in RAM only; the copy on the data volume is rewritten only when the rest
+# changes, so a quiet NAS does not keep its disks awake.
+VOLATILE = {"checked", "verified", "streak_t", "ipv4_answers", "ipv6_answers", "last", "now"}
+
+
+def durable(obj):
+    if isinstance(obj, dict):
+        return {k: durable(v) for k, v in obj.items() if k not in VOLATILE}
+    if isinstance(obj, list):
+        return [durable(v) for v in obj]
+    return obj
+
+
 def load_state():
-    s = read_json(paths.STATE, {})
+    s = None
+    if paths.RUNTIME_STATE:
+        s = read_json(paths.RUNTIME_STATE, None)
+    if not isinstance(s, dict):
+        s = read_json(paths.STATE, {})
     if not isinstance(s, dict):
         s = {}
     s.setdefault("records", {})
@@ -280,5 +298,13 @@ def load_state():
 
 
 def save_state(state):
-    paths.init_dirs()
-    write_json(paths.STATE, state)
+    """Keep the full state in RAM; write the data volume only on changes."""
+    if not paths.RUNTIME_STATE:
+        paths.init_dirs()
+        write_json(paths.STATE, state)
+        return
+    write_json(paths.RUNTIME_STATE, state)
+    old = read_json(paths.STATE, None)
+    if old is None or json.dumps(durable(old), sort_keys=True) != json.dumps(durable(state), sort_keys=True):
+        paths.init_dirs()
+        write_json(paths.STATE, state)

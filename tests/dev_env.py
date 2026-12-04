@@ -39,7 +39,7 @@ def free_port():
 
 
 def prepare(mock_port):
-    shutil.rmtree(VAR, ignore_errors=True)
+    shutil.rmtree(os.path.dirname(VAR), ignore_errors=True)
     os.makedirs(os.path.join(VAR, "secrets"), mode=0o700)
     base = "http://127.0.0.1:%d" % mock_port
     with open(os.path.join(VAR, "if_inet6"), "w") as f:
@@ -121,7 +121,9 @@ def main():
               "dns_control": "control.example.org"})
     with open(dev, "w") as f:
         json.dump(d, f)
-    os.environ.update({"ADVDNS_VAR": VAR, "ADVDNS_PKG": "AdvancedDNS",
+    rt = os.path.join(ROOT, ".dev", "rt")
+    os.makedirs(rt, mode=0o700, exist_ok=True)
+    os.environ.update({"ADVDNS_VAR": VAR, "ADVDNS_PKG": "AdvancedDNS", "ADVDNS_RUNTIME": rt,
                        "ADVDNS_AUTH_CGI": os.path.join(HERE, "fake_authenticate.cgi"),
                        "ADVDNS_GROUP_FILE": os.path.join(VAR, "group")})
     print("UI on http://127.0.0.1:%d  mock on http://127.0.0.1:%d/_mock  (API key: pub.devkey)"

@@ -4,6 +4,28 @@ import os
 import sys
 
 _target = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def _drop_root():
+    """Run as the package user, before any package module is loaded: the
+    modules pick their data and RAM directories when they are imported."""
+    if os.getuid() != 0 or os.environ.get("ADVDNS_ALLOW_ROOT"):
+        return
+    import pwd
+    pkg = os.environ.get("ADVDNS_PKG") or os.environ.get("SYNOPKG_PKGNAME")
+    if not pkg and os.path.basename(os.path.dirname(_target)) == "@appstore":
+        pkg = os.path.basename(_target)
+    try:
+        pw = pwd.getpwnam(pkg or "AdvancedDNS")
+    except KeyError:
+        return
+    os.setgroups([])
+    os.setgid(pw.pw_gid)
+    os.setuid(pw.pw_uid)
+    os.environ["HOME"] = "/var/packages/%s/var" % (pkg or "AdvancedDNS")
+
+
+_drop_root()
 sys.path.insert(0, os.path.join(_target, "lib"))
 os.environ.setdefault("ADVDNS_TARGET", _target)
 

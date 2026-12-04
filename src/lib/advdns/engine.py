@@ -35,7 +35,6 @@ class RunLock:
         self.fd = None
 
     def __enter__(self):
-        paths.init_dirs()
         self.fd = os.open(paths.LOCK, os.O_RDWR | os.O_CREAT, 0o600)
         end = time.time() + self.wait
         while True:
@@ -89,7 +88,9 @@ def probe_network(cfg, st, dev):
         # Count checks at least a minute apart, so pressing "Update now"
         # several times cannot shorten the waiting time before a deletion.
         if now - int(net.get("streak_t", 0)) >= int(dev.get("streak_gap", 60)):
-            net["streak"] = int(net.get("streak", 0)) + 1
+            # Capped (delete_after is at most 20), so a lasting DS-Lite
+            # verdict does not change the state on every check.
+            net["streak"] = min(int(net.get("streak", 0)) + 1, 20)
             net["streak_t"] = now
     elif verdict == "reachable":
         net["streak"] = 0
