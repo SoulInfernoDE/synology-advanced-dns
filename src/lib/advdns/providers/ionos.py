@@ -104,6 +104,26 @@ class IonosProvider(Provider):
 
     # --- Records ------------------------------------------------------------
 
+    def hosts(self):
+        out = {}
+        for zname, zid in self.zones():
+            data = self._call("GET", "/v1/zones/%s?%s" % (
+                urllib.parse.quote(zid, safe=""), urllib.parse.urlencode({"recordType": "A,AAAA"}))).json()
+            if not isinstance(data, dict) or not isinstance(data.get("records", []), list):
+                raise ProviderError("bad_response", detail="zone")
+            # Every zone is listed, also one without A/AAAA records yet.
+            out.setdefault(zname, {"name": zname, "zone": zname, "A": [], "AAAA": []})
+            for r in data.get("records") or []:
+                if not isinstance(r, dict):
+                    continue
+                rtype = str(r.get("type", "")).upper()
+                name = str(r.get("name", "")).lower().rstrip(".")
+                if rtype not in ("A", "AAAA") or not (name == zname or name.endswith("." + zname)):
+                    continue
+                h = out.setdefault(name, {"name": name, "zone": zname, "A": [], "AAAA": []})
+                h[rtype].append(str(r.get("content", "")))
+        return sorted(out.values(), key=lambda h: (h["zone"], h["name"] != h["zone"], h["name"]))
+
     def get(self, name, rtype):
         zid = self.zone_for(name)
         q = urllib.parse.urlencode({"recordName": name, "recordType": rtype})

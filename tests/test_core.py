@@ -470,11 +470,57 @@ class EngineTests(unittest.TestCase):
             engine.run()
         self.assertEqual(store.load_state()["net"]["streak"], 20)
 
+    def test_hosts_lists_existing_names(self):
+        from advdns.providers import get_provider
+        recs = self.records()
+        recs.append({"id": "w6", "name": "www.example.com", "type": "AAAA", "content": "2a02:8108::1", "ttl": 60,
+                     "prio": 0, "disabled": False})
+        recs.append({"id": "t1", "name": "txt.example.com", "type": "TXT", "content": "x", "ttl": 60,
+                     "prio": 0, "disabled": False})
+        zones = self.mock()["zones"]
+        zones["example.com"] = recs
+        self.mock(zones=zones)
+        prov = get_provider({"provider": "ionos"}, {"api_key": self.KEY}, store.dev_overrides())
+        hosts = {h["name"]: h for h in prov.hosts()}
+        self.assertEqual(hosts["git.example.com"]["A"], ["80.187.10.20"])
+        self.assertEqual(hosts["www.example.com"]["AAAA"], ["2a02:8108::1"])
+        self.assertEqual(hosts["example.com"], {"name": "example.com", "zone": "example.com", "A": [], "AAAA": []})
+        self.assertNotIn("txt.example.com", hosts)
+        self.assertEqual(hosts["control.example.org"]["zone"], "example.org")
+        # The same through api.cgi, with the names already managed.
+        _, d = cgi_call({"action": "account_hosts", "id": "acc000000001"})
+        self.assertTrue(d["ok"], d)
+        self.assertEqual(d["managed"], ["git.example.com"])
+        self.assertIn("www.example.com", [h["name"] for h in d["hosts"]])
+        self.assertEqual(d["zones"], ["example.com", "example.org"])
+        self.assertNotIn(self.KEY, json.dumps(d))
+        store.save_secret("acc000000001", {"api_key": "pub.wrong"})
+        _, d = cgi_call({"action": "account_hosts", "id": "acc000000001"})
+        self.assertEqual(d["error"], "auth_failed")
+
     def test_log_events(self):
         engine.run()
         evs = [e["ev"] for e in log.tail()]
         self.assertIn("record_set", evs)
         self.assertIn("ipv4_verdict", evs)
+
+
+def cgi_call(body, user="admin", csrf="1", method="POST"):
+    """Run api.cgi like DSM does, with tests/fake_authenticate.cgi."""
+    group = os.path.join(TMP, "group")
+    if not os.path.exists(group):
+        with open(group, "w") as f:
+            f.write("administrators:x:101:admin\n")
+    data = json.dumps(body).encode()
+    env = {"PATH": os.environ.get("PATH", ""), "ADVDNS_VAR": TMP, "ADVDNS_PKG": "AdvancedDNS-test",
+           "ADVDNS_RUNTIME": RT, "ADVDNS_AUTH_CGI": os.path.join(HERE, "fake_authenticate.cgi"),
+           "ADVDNS_GROUP_FILE": group, "REQUEST_METHOD": method,
+           "CONTENT_LENGTH": str(len(data)), "HTTP_X_ADVDNS": csrf, "HTTP_X_SYNO_TOKEN": "t",
+           "HTTP_X_FAKE_USER": user, "ADVDNS_NO_SPAWN": "1"}
+    out = subprocess.run([sys.executable, "-IB", os.path.join(ROOT, "src", "ui", "api.cgi")], input=data,
+                         env=env, capture_output=True).stdout.decode()
+    head, _, payload = out.partition("\r\n\r\n")
+    return head, json.loads(payload)
 
 
 class CgiTests(unittest.TestCase):
@@ -494,18 +540,8 @@ class CgiTests(unittest.TestCase):
         store.save_config(cfg)
         store.save_secret("acc000000001", {"api_key": "pub.cgisecretvalue"})
 
-    def call(self, body, user="admin", csrf="1", method="POST"):
-        data = json.dumps(body).encode()
-        env = {"PATH": os.environ.get("PATH", ""), "ADVDNS_VAR": TMP, "ADVDNS_PKG": "AdvancedDNS-test",
-               "ADVDNS_RUNTIME": RT,
-               "ADVDNS_AUTH_CGI": os.path.join(HERE, "fake_authenticate.cgi"),
-               "ADVDNS_GROUP_FILE": os.path.join(TMP, "group"), "REQUEST_METHOD": method,
-               "CONTENT_LENGTH": str(len(data)), "HTTP_X_ADVDNS": csrf, "HTTP_X_SYNO_TOKEN": "t",
-               "HTTP_X_FAKE_USER": user, "ADVDNS_NO_SPAWN": "1"}
-        out = subprocess.run([sys.executable, "-IB", os.path.join(ROOT, "src", "ui", "api.cgi")], input=data,
-                             env=env, capture_output=True).stdout.decode()
-        head, _, payload = out.partition("\r\n\r\n")
-        return head, json.loads(payload)
+    def call(self, body, **kw):
+        return cgi_call(body, **kw)
 
     def test_guards(self):
         self.assertIn("403", self.call({"action": "status"}, csrf="")[0])

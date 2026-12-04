@@ -477,6 +477,43 @@
       : el("textarea", { rows: "3", spellcheck: "false", placeholder: "nas.example.com\ngit.example.com" });
     const account = select(d.accounts.map((a) => [a.id, a.name]), r.account);
     const enabled = check(t("records.enabled"), r.enabled);
+
+    // New records: names that already have A/AAAA records in the DNS account
+    // are listed to tick; names Advanced DNS already manages are marked.
+    const picked = new Set();
+    const hostBox = el("div");
+    async function loadHosts() {
+      picked.clear();
+      fill(hostBox, el("p", { class: "loading" }, t("records.hosts_loading")));
+      const res = await api("account_hosts", { id: account.value });
+      if (!res.ok) {
+        fill(hostBox, notice("warn", t("records.hosts_failed"), " ", errText(res.error, res.detail)));
+        return;
+      }
+      S.zones = res.zones || [];
+      const managed = new Set(res.managed || []);
+      const rows = (res.hosts || []).map((h) => {
+        const box = el("input", { type: "checkbox", disabled: managed.has(h.name) });
+        box.addEventListener("change", () => { if (box.checked) picked.add(h.name); else picked.delete(h.name); });
+        const vals = ["AAAA", "A"].filter((k) => h[k].length).map((k) => k + " " + h[k].join(", ")).join(" · ");
+        // AAAA pointing somewhere else (another device): ticking it moves the
+        // name to this NAS, so say so.
+        const local = new Set(addrs.map((a) => a.addr));
+        const elsewhere = h.AAAA.length > 0 && !h.AAAA.some((x) => local.has(x));
+        return el("label", { class: "check host-row" + (managed.has(h.name) ? " managed" : "") }, box,
+          el("span", null, el("strong", null, anonName2(h.name)),
+            managed.has(h.name) ? [" ", pill("ok", t("records.hosts_managed"))] : null,
+            el("span", { class: "mono muted" }, " " + (vals ? anon(vals) : t("records.hosts_no_address"))),
+            elsewhere && !managed.has(h.name) ? el("div", { class: "warn-text" }, t("records.hosts_elsewhere")) : null));
+      });
+      fill(hostBox, rows.length ? el("div", { class: "host-list" }, rows) : el("p", { class: "muted" }, t("records.hosts_none")),
+        S.zones.length ? el("div", { class: "help" }, t("records.hosts_zones"), " ",
+          el("span", { class: "mono" }, S.zones.map(anonName2).join(", "))) : null);
+    }
+    if (!rec) {
+      account.addEventListener("change", loadHosts);
+      loadHosts();
+    }
     const aaaa = check(t("records.aaaa"), r.aaaa);
     const source = select([["auto", t("records.v6_auto")]].concat(ifaces.map((i) => ["iface:" + i, t("records.v6_iface", { iface: i })])),
       r.ipv6_source === "iface" ? "iface:" + r.ipv6_iface : "auto");
@@ -504,7 +541,12 @@
           record.name = name.value.trim();
           res = await api("record_save", { record: record });
         } else {
-          const names = name.value.split(/[\s,;]+/).map((x) => x.trim()).filter((x) => x);
+          const names = [...picked].concat(name.value.split(/[\s,;]+/).map((x) => x.trim()).filter((x) => x));
+          if (!names.length) {
+            save.disabled = false;
+            fill(msg, notice("error", t("records.names_empty")));
+            return;
+          }
           res = await api("records_add", { record: record, names: names });
         }
         save.disabled = false;
@@ -520,8 +562,10 @@
     fill(document.getElementById("view"),
       el("div", { class: "page-head" }, el("h1", null, rec ? t("records.edit_title", { name: rec.name }) : t("records.add"))),
       el("section", { class: "panel" }, el("div", { class: "form" },
-        field(rec ? t("records.name") : t("records.names"), name, rec ? t("records.name_help") : t("records.names_help")),
+        rec ? field(t("records.name"), name, t("records.name_help")) : null,
         field(t("records.account"), account),
+        rec ? null : el("div", { class: "field" }, el("label", null, t("records.hosts_title")), hostBox),
+        rec ? null : field(t("records.names_more"), name, t("records.names_help")),
         enabled.node,
         el("h3", null, "AAAA (IPv6)"),
         aaaa.node,

@@ -473,3 +473,28 @@ textarea { resize: vertical; }
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
+
+/* Existing names in the add form. */
+.host-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.host-row.managed {
+  opacity: 0.7;
+}
+.host-row .mono {
+  font-size: 12px;
+}
+.host-row {
+  align-items: flex-start;
+}
+.host-row input[type="checkbox"] {
+  margin-top: 3px;
+}

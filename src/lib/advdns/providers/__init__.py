@@ -55,6 +55,11 @@ class Provider:
         """Verify the credentials. Returns a list of zone names."""
         raise NotImplementedError
 
+    def hosts(self):
+        """Names that already have A or AAAA records, for the add form:
+        a list of {"name", "zone", "A": [...], "AAAA": [...]}."""
+        raise NotImplementedError
+
     def get(self, name, rtype):
         """Current records of `name` and `rtype` as a list of Record."""
         raise NotImplementedError

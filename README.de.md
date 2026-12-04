@@ -50,9 +50,12 @@ den A-Eintrag weg oder entfernt ihn.
   bei Fehlern und Entfernungen.
 - **Status und Protokoll in DSM**: Übersicht über Verbindung und jeden
   Eintrag, verständliches Ereignisprotokoll, „Jetzt aktualisieren“.
-- **Mehrere Namen pro Konto**, mehrere Konten; beim Anlegen lassen sich
-  mehrere Namen auf einmal eintragen (einer pro Zeile), mit gemeinsamen
-  Einstellungen.
+- **Mehrere Namen pro Konto**, mehrere Konten. Das Formular für neue
+  Einträge liest die Namen, die im DNS-Konto schon A-/AAAA-Einträge haben, und
+  listet sie zum Ankreuzen (schon verwaltete Namen sind markiert; zeigt der
+  AAAA-Eintrag eines Namens auf ein anderes Gerät, erscheint eine Warnung);
+  neue Subdomains lassen sich im selben Schritt eintragen, eine pro Zeile, mit
+  gemeinsamen Einstellungen.
 - **Anonymisierte Ansicht**: Das Augen-Symbol neben dem Seitentitel maskiert
   Adressen und Namen überall (Übersicht, Einträge, Zonen, Protokoll), etwa für
   Bildschirmfotos.
@@ -154,7 +157,7 @@ tools/render-icons.sh         # PNG-Icons aus assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 36 Tests, IONOS-API und DNS als Mock, ohne Netz
+python3 -m unittest discover -s tests -v   # 37 Tests, IONOS-API und DNS als Mock, ohne Netz
 python3 tests/check_i18n.py                # Übersetzungskataloge
 python3 tests/dev_env.py 8098              # Oberfläche mit Mock-Daten auf http://127.0.0.1:8098
 ```

@@ -45,8 +45,11 @@ detects this and leaves the A record out, or removes it.
   for a rejected key) and DSM notifications on errors and removals.
 - **Status and log in DSM**: overview of the connection and every record,
   readable event log, "Update now".
-- **Several names per account**, several accounts; a new record form takes
-  several names at once (one per line) with shared settings.
+- **Several names per account**, several accounts. The form for new records
+  reads the names that already have A/AAAA records in the DNS account and
+  lists them to tick (names already managed are marked; a name whose AAAA
+  points to another device gets a warning); new subdomains can be added in
+  the same step, one per line, with shared settings.
 - **Anonymized view**: the eye button next to the page title masks addresses
   and names everywhere (overview, records, zones, log), e.g. for screenshots.
 - **Safe key storage**: the API key is stored readable only by the package,
@@ -140,7 +143,7 @@ tools/render-icons.sh         # PNG icons from assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 36 tests, mock IONOS API and DNS, no network
+python3 -m unittest discover -s tests -v   # 37 tests, mock IONOS API and DNS, no network
 python3 tests/check_i18n.py                # translation catalogs
 python3 tests/dev_env.py 8098              # UI with mock data on http://127.0.0.1:8098
 ```

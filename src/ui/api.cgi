@@ -189,6 +189,25 @@ def act_account_test(p):
     respond({"ok": True, "zones": check_key(acc["provider"], sec["api_key"])})
 
 
+def act_account_hosts(p):
+    """Names with A/AAAA records in the account's zones, for the add form."""
+    cfg = store.load_config()
+    acc = next((a for a in cfg["accounts"] if a["id"] == p.get("id")), None)
+    if acc is None:
+        fail("invalid_account")
+    sec = store.load_secret(acc["id"])
+    if not sec.get("api_key"):
+        fail("no_api_key")
+    try:
+        prov = get_provider(acc, sec, store.dev_overrides())
+        hosts = prov.hosts()
+        zones = prov.check()
+    except ProviderError as e:
+        fail(e.code, detail=e.detail)
+    managed = sorted(r["name"] for r in cfg["records"])
+    respond({"ok": True, "hosts": hosts[:500], "zones": zones, "managed": managed})
+
+
 def act_account_delete(p):
     cfg = store.load_config()
     aid = p.get("id")
@@ -304,6 +323,7 @@ ACTIONS = {
     "settings_save": act_settings_save,
     "account_save": act_account_save,
     "account_test": act_account_test,
+    "account_hosts": act_account_hosts,
     "account_delete": act_account_delete,
     "record_save": act_record_save,
     "records_add": act_records_add,
