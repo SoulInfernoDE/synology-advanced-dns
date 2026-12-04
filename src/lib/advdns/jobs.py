@@ -17,7 +17,7 @@ import time
 
 from . import log, paths, store
 
-ACTIONS = ("upnp_status", "sharing_add", "sharing_enable", "sharing_remove")
+ACTIONS = ("upnp_status", "sharing_add", "sharing_enable", "sharing_remove", "rebind_add", "rebind_remove")
 _ID = re.compile(r"^[0-9a-f]{12}$")
 
 
@@ -127,6 +127,14 @@ def run(jid):
                 log.info("fritz_sharing_added", name=s["name"], device=s["device"], protocol=s["protocol"],
                          port=s["external_port"], versions=s["ip_versions"])
             result = {"added": [s["id"] for s in added]}
+        elif a == "rebind_add":
+            box.add_rebind_exception(p.get("name"))
+            log.info("fritz_rebind_added", name=p.get("name"))
+            result = {}
+        elif a == "rebind_remove":
+            box.remove_rebind_exception(p.get("id"))
+            log.info("fritz_rebind_removed", id=p.get("id"))
+            result = {}
         elif a == "sharing_enable":
             box.set_sharing_enabled(p.get("id"), bool(p.get("enabled")))
             log.info("fritz_sharing_switched", id=p.get("id"), enabled=bool(p.get("enabled")))

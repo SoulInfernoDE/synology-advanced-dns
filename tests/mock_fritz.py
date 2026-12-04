@@ -28,6 +28,8 @@ def reset():
         "upnp": False, "tfa": True, "tfa_polls": 2, "tfa_seen": 0, "token_ok": False, "sid": "",
         "web_tfa_pending": False, "next_uid": 100, "logins_failed": 0,
         "googleauth": False, "totp": "123456", "web_tfa_ok": False,
+        "excepted": [{"UID": "exc1", "name": "other.example"}], "rest_tfa_ok": False, "rest_pending": False,
+        "rest_calls": [],
         "devices": [
             {"UID": "landevice1", "devicename": "nas-test", "localIpv4": "192.168.178.20",
              "interfaceId": "::211:32ff:fe12:3456", "active": True, "rules": []},
@@ -106,9 +108,67 @@ class H(BaseHTTPRequestHandler):
                            .encode()).hexdigest()
         return want == f.get("response")
 
+    def _rest(self, method, u, body):
+        """REST API /api/v0/ (dns_excepted_domains, rights, boxusers)."""
+        def send(status, obj):
+            return self._send(status, json.dumps(obj), "application/json")
+        if self.headers.get("Authorization") != "AVM-SID %s" % STATE["sid"] or not STATE["sid"]:
+            return send(400, {"errors": [{"code": 3001, "message": "permission denied"}]})
+        path = u.path[len("/api/v0/"):]
+        STATE["rest_calls"].append("%s %s" % (method, path))
+        data = json.loads(body) if body else {}
+        if path == "generic/rights":
+            if method == "PUT":
+                if data.get("twofactor_auth_start") == "1":
+                    STATE["rest_pending"], STATE["tfa_seen"] = True, 0
+                if data.get("twofactor_auth_cancel") == "1":
+                    STATE["rest_pending"] = False
+                return send(200, {})
+            if STATE["rest_pending"]:
+                STATE["tfa_seen"] += 1
+                if STATE["tfa_polls"] and STATE["tfa_seen"] >= STATE["tfa_polls"]:
+                    STATE["rest_pending"], STATE["rest_tfa_ok"] = False, True
+            methods = "button,dtmf,googleauth" if STATE["googleauth"] else "button,dtmf"
+            return send(200, {"twofactor_auth_state": methods + ";1234" if STATE["rest_pending"] else "",
+                              "twofactor_auth_active": "1" if STATE["rest_tfa_ok"] else "0",
+                              "twofactor_auth_start_error": "", "boxuser_UID": "boxuser1"})
+        if path == "generic/boxusers/user/boxuser1" and method == "PUT":
+            if STATE["googleauth"] and STATE["rest_pending"] and data.get("googleauth_check_token") == STATE["totp"]:
+                STATE["rest_pending"], STATE["rest_tfa_ok"] = False, True
+                return send(200, {})
+            return send(400, {"errors": [{"code": 2001, "message": "wrong token"}]})
+        if path == "generic/dns_excepted_domains" and method == "GET":
+            return send(200, {"domain": STATE["excepted"]})
+        if path.startswith("generic/dns_excepted_domains/domain"):
+            if STATE["tfa"] and not STATE["rest_tfa_ok"]:
+                return send(400, {"errors": [{"code": 3008, "message": "second factor required"}]})
+            STATE["rest_tfa_ok"] = False
+            if method == "POST":
+                STATE["next_uid"] += 1
+                STATE["excepted"].append({"UID": "exc%d" % STATE["next_uid"], "name": data.get("name", "")})
+                return send(200, {})
+            if method == "DELETE":
+                uid = path.rsplit("/", 1)[-1]
+                STATE["excepted"] = [d for d in STATE["excepted"] if d["UID"] != uid]
+                return send(200, {})
+        return send(404, {"errors": [{"code": 404, "message": "endpoint does not exist"}]})
+
+    def do_PUT(self):
+        u = urllib.parse.urlsplit(self.path)
+        body = self._body()
+        with LOCK:
+            return self._rest("PUT", u, body)
+
+    def do_DELETE(self):
+        u = urllib.parse.urlsplit(self.path)
+        with LOCK:
+            return self._rest("DELETE", u, "")
+
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
         with LOCK:
+            if u.path.startswith("/api/v0/"):
+                return self._rest("GET", u, "")
             if u.path == "/tr64desc.xml":
                 return self._send(200, desc())
             if u.path == "/login_sid.lua":
@@ -122,6 +182,8 @@ class H(BaseHTTPRequestHandler):
         u = urllib.parse.urlsplit(self.path)
         body = self._body()
         with LOCK:
+            if u.path.startswith("/api/v0/"):
+                return self._rest("POST", u, body)
             if u.path == "/_mock":
                 STATE.update(json.loads(body or "{}"))
                 return self._send(200, json.dumps({k: v for k, v in STATE.items() if k != "password"}),
@@ -183,11 +245,6 @@ class H(BaseHTTPRequestHandler):
                     STATE["web_tfa_ok"] = bool(ok)
                     return self._send(200, json.dumps({"done": bool(ok), "active": True}), "application/json")
                 return self._send(200, "{}", "application/json")
-            if u.path == "/index.lua":
-                return self._send(200, '<html><script>main.init({"sid":"x","pages":{"overview":{"lua":"overview.lua"},'
-                                       '"netSet2":{"lua":"net/network_settings.lua"},"portoverview":{"lua":"internet/'
-                                       'port_fw.lua"}},"menu":{"netSet2":{"txt":"Netzwerkeinstellungen","par":"net"},'
-                                       '"overview":{"txt":"\u00dcbersicht"}}});</script></html>', "text/html")
             if u.path == "/data.lua":
                 return self._send(200, json.dumps(self._data(f)), "application/json")
         self._send(404)
@@ -197,8 +254,6 @@ class H(BaseHTTPRequestHandler):
         devs = STATE["devices"]
         if page == "portoverview":
             return {"data": {"devices": [d for d in devs if d["rules"]]}}
-        if page == "netSet2":
-            return {"data": {"dnsRebind": {"enabled": True, "exceptions": "secret.example"}, "upnp": {"status": 0}}}
         if page != "port_edit":
             return {"data": {}}
         if "edify" not in f:

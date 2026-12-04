@@ -217,6 +217,8 @@
   "ev.fritz_sharing_switched": "FRITZ!Box: Portfreigabe {enabled}geschaltet.",
   "ev.fritz_sharing_removed": "FRITZ!Box: Portfreigabe entfernt.",
   "ev.fritz_change_failed": "FRITZ!Box: Änderung nicht gespeichert: {error}.",
+  "ev.fritz_rebind_added": "FRITZ!Box: {name} als DNS-Rebind-Ausnahme eingetragen.",
+  "ev.fritz_rebind_removed": "FRITZ!Box: DNS-Rebind-Ausnahme entfernt.",
 
   "err.run_start_failed": "Die Aktualisierung konnte nicht gestartet werden.",
   "err.unknown": "Unbekannter Fehler.",
@@ -309,6 +311,9 @@
   "err.fritz_session_ended": "Die Sitzung mit der FRITZ!Box ist abgelaufen; bitte erneut versuchen.",
   "err.fritz_unreachable": "Die FRITZ!Box ist nicht erreichbar.",
   "err.fritz_invalid_code": "Geben Sie den 6-stelligen Code aus der Authenticator-App ein.",
+  "err.fritz_invalid_hostname": "Ungültiger Hostname.",
+  "err.fritz_no_rest": "Dieses FRITZ!OS bietet keine Schnittstelle für die DNS-Rebind-Ausnahmen; tragen Sie sie in der Weboberfläche ein.",
+  "err.fritz_no_exception": "Diese Ausnahme gibt es nicht mehr.",
 
   "change.created": "angelegt",
   "change.updated": "geändert",
@@ -368,10 +373,7 @@
   "fritz.rebind": "DNS-Rebind-Schutz",
   "fritz.rebind_ok": "kein veröffentlichter Name wird verborgen",
   "fritz.rebind_missing": "der Router verbirgt: {names}",
-  "fritz.rebind_manual": "Rebind-Ausnahmen aus Advanced DNS heraus setzen folgt in einer späteren Version. Bis dahin: FRITZ!Box › Heimnetz › Netzwerk › Netzwerkeinstellungen › DNS-Rebind-Schutz, den Namen als Ausnahme eintragen. Die Diagnose zeigt nur die Feldnamen dieser Seite (keine Werte), damit die Funktion sicher ergänzt werden kann.",
-  "fritz.fields_button": "Diagnose: Feldnamen",
-  "fritz.fields_none": "Die Seite „Netzwerkeinstellungen“ wurde in der Liste nicht gefunden.",
-  "fritz.fields_help": "Seiten der FRITZ!Box-Weboberfläche und die Feldnamen (keine Werte) der Seite „Netzwerkeinstellungen“. Diesen Text kopieren und weitergeben:",
+  "fritz.rebind_manual": "Dieses FRITZ!OS bietet keine Schnittstelle für die DNS-Rebind-Ausnahmen. Tragen Sie die Namen von Hand ein: FRITZ!Box › Heimnetz › Netzwerk › Netzwerkeinstellungen › DNS-Rebind-Schutz.",
   "fritz.sharings": "Portfreigaben",
   "fritz.no_sharings": "Die FRITZ!Box hat keine Portfreigaben.",
   "fritz.name": "Name",
@@ -412,5 +414,13 @@
   "fritz.code_confirm": "Bestätigen",
   "fritz.code_sent": "Code gesendet, die FRITZ!Box prüft ihn …",
   "fritz.code_wrong": "Die FRITZ!Box hat den Code nicht angenommen. Geben Sie den nächsten Code aus der App ein.",
-  "fritz.code_ok": "Code angenommen."
+  "fritz.code_ok": "Code angenommen.",
+  "fritz.rebind_title": "DNS-Rebind-Ausnahmen",
+  "fritz.rebind_none": "Noch keine Ausnahmen.",
+  "fritz.rebind_add_help": "Von Advanced DNS verwaltete Namen, die noch keine Ausnahme sind:",
+  "fritz.rebind_add": "Als Ausnahme eintragen",
+  "fritz.rebind_hidden": "vom Router verborgen",
+  "fritz.rebind_remove_confirm": "{name} aus den DNS-Rebind-Ausnahmen der FRITZ!Box entfernen?",
+  "fritz.job_rebind_add": "DNS-Rebind-Ausnahme",
+  "fritz.job_rebind_remove": "DNS-Rebind-Ausnahme entfernen"
 }

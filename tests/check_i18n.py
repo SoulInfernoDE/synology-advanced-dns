@@ -16,7 +16,8 @@ used = set(re.findall(r'\bt(?:Or)?\("([a-z0-9_.]+)"', js))
 used = {k for k in used if not k.endswith((".", "_"))}
 # Keys built at runtime.
 used |= {"fritz.tfa_" + m for m in ("button", "dtmf", "app", "box", "other")}
-used |= {"fritz.job_" + a for a in ("upnp_status", "sharing_add", "sharing_enable", "sharing_remove")}
+used |= {"fritz.job_" + a for a in ("upnp_status", "sharing_add", "sharing_enable", "sharing_remove", "rebind_add",
+                                     "rebind_remove")}
 used |= {"fritz.versions_" + v for v in ("ipv4", "ipv6", "ipv4_ipv6")}
 used |= {"tab." + x for x in re.search(r"const TABS = \[([^\]]*)\]", js).group(1).replace('"', "").replace(" ", "").split(",")}
 used |= {"help.%s.%s" % (x, y) for x in re.search(r"const FAQ = \[([^\]]*)\]", js).group(1).replace('"', "").replace(" ", "").split(",") for y in "qa"}

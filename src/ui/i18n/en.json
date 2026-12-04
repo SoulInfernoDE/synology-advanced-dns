@@ -217,6 +217,8 @@
   "ev.fritz_sharing_switched": "FRITZ!Box: port sharing switched {enabled}.",
   "ev.fritz_sharing_removed": "FRITZ!Box: port sharing removed.",
   "ev.fritz_change_failed": "FRITZ!Box: change not saved: {error}.",
+  "ev.fritz_rebind_added": "FRITZ!Box: {name} added to the DNS rebind exceptions.",
+  "ev.fritz_rebind_removed": "FRITZ!Box: DNS rebind exception removed.",
 
   "err.run_start_failed": "The update could not be started.",
   "err.unknown": "Unknown error.",
@@ -309,6 +311,9 @@
   "err.fritz_session_ended": "The session with the FRITZ!Box ended; try again.",
   "err.fritz_unreachable": "The FRITZ!Box cannot be reached.",
   "err.fritz_invalid_code": "Enter the 6-digit code from the authenticator app.",
+  "err.fritz_invalid_hostname": "Invalid host name.",
+  "err.fritz_no_rest": "This FRITZ!OS offers no interface for the DNS rebind exceptions; enter them in the web interface.",
+  "err.fritz_no_exception": "This exception no longer exists.",
 
   "change.created": "created",
   "change.updated": "updated",
@@ -368,10 +373,7 @@
   "fritz.rebind": "DNS rebind protection",
   "fritz.rebind_ok": "no published name is hidden",
   "fritz.rebind_missing": "the router hides: {names}",
-  "fritz.rebind_manual": "Setting rebind exceptions from Advanced DNS follows in a later version. Until then: FRITZ!Box › Home Network › Network › Network Settings › DNS Rebind Protection, enter the name as an exception. The diagnosis shows only the field names of that page (no values) so the function can be added safely.",
-  "fritz.fields_button": "Diagnosis: field names",
-  "fritz.fields_none": "The page \"Network Settings\" was not found in the list.",
-  "fritz.fields_help": "Pages of the FRITZ!Box web interface and the field names (no values) of the page \"Network Settings\". Copy this text and send it on:",
+  "fritz.rebind_manual": "This FRITZ!OS offers no interface for the DNS rebind exceptions. Enter the names by hand: FRITZ!Box › Home Network › Network › Network Settings › DNS Rebind Protection.",
   "fritz.sharings": "Port sharings",
   "fritz.no_sharings": "The FRITZ!Box has no port sharings.",
   "fritz.name": "Name",
@@ -412,5 +414,13 @@
   "fritz.code_confirm": "Confirm",
   "fritz.code_sent": "Code sent, the FRITZ!Box checks it…",
   "fritz.code_wrong": "The FRITZ!Box did not accept the code. Enter the next code from the app.",
-  "fritz.code_ok": "Code accepted."
+  "fritz.code_ok": "Code accepted.",
+  "fritz.rebind_title": "DNS rebind exceptions",
+  "fritz.rebind_none": "No exceptions yet.",
+  "fritz.rebind_add_help": "Names managed by Advanced DNS that are not an exception yet:",
+  "fritz.rebind_add": "Add as exception",
+  "fritz.rebind_hidden": "hidden by the router",
+  "fritz.rebind_remove_confirm": "Remove {name} from the DNS rebind exceptions of the FRITZ!Box?",
+  "fritz.job_rebind_add": "DNS rebind exception",
+  "fritz.job_rebind_remove": "Removing the DNS rebind exception"
 }

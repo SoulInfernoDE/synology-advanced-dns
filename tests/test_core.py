@@ -708,37 +708,60 @@ class FritzTests(unittest.TestCase):
         self.assertFalse(j["code_error"])
         self.assertFalse(os.path.exists(os.path.join(RT, "jobs", jid + ".code")))
 
-    def test_page_fields_names_only(self):
-        d = self.box().diagnose_network_page()
-        self.assertEqual(list(d["fields"]), ["netSet2"])
-        self.assertIn("data.dnsRebind.exceptions", d["fields"]["netSet2"])
-        self.assertIn("netSet2 | net/network_settings.lua | Netzwerkeinstellungen", d["net_pages"])
-        self.assertNotIn("secret.example", json.dumps(d))
-        self.assertEqual(d["detail"]["netSet2"]["page"], {"lua": "net/network_settings.lua"})
-        self.assertEqual(d["detail"]["netSet2"]["menu"]["par"], "net")
-
-        _, r = cgi_call({"action": "fritz_fields"})
-        self.assertTrue(r["ok"], r)
-        self.assertEqual(r["pages_total"], 3)
-
-    def test_diagnosis_blanks_session_ids(self):
+    def test_rebind_exceptions_with_button(self):
         b = self.box()
-        b.web.shell = lambda: ('main.init({"sid":"0123456789abcdef","pages":{"netSet":{"vue":"netSettings"}},'
-                               '"menu":{"netSet":{"txt":"Netzwerkeinstellungen"},"dnsRebind":{"par":"netSet",'
-                               '"txt":"DNS-Rebind"}}}); fetch("/api/v0/generic/rebind?sid=0123456789abcdef")')
-        d = b.diagnose_network_page()
-        self.assertEqual(d["detail"]["netSet"]["page"], {"vue": "netSettings"})
-        self.assertIn("dnsRebind", d["detail"]["netSet"]["children"])
-        self.assertTrue(d["snippets"])
-        self.assertNotIn("0123456789abcdef", json.dumps(d))
+        self.assertEqual(b.rebind_exceptions(), [{"uid": "exc1", "name": "other.example"}])
+        b.add_rebind_exception("Git.Example.com.")
+        names = [d["name"] for d in b.rebind_exceptions()]
+        self.assertEqual(names, ["git.example.com", "other.example"])
+        self.assertEqual(self.events[-1], [{"m": "button"}, {"m": "dtmf", "code": "*11234"}])
+        b.add_rebind_exception("git.example.com")  # already there: no change, no confirmation
+        self.assertEqual(len(self.events), 1)
+        uid = next(d["uid"] for d in b.rebind_exceptions() if d["name"] == "git.example.com")
+        b.remove_rebind_exception(uid)
+        self.assertEqual([d["name"] for d in b.rebind_exceptions()], ["other.example"])
+        calls = mock_fritz.STATE["rest_calls"]
+        self.assertIn("PUT generic/rights", calls)
+        self.assertIn("POST generic/dns_excepted_domains/domain", calls)
 
-    def test_page_list_from_object_literal(self):
+    def test_rebind_exception_with_authenticator(self):
+        mock_fritz.STATE.update(googleauth=True, tfa_polls=0)
+        b = self.box()
+        codes, results = ["999999", "123456"], []
+        b.code_source = lambda: codes.pop(0) if codes else None
+        b.code_result = results.append
+        b.add_rebind_exception("nas.example.org")
+        self.assertEqual(results, [False, True])
+        self.assertEqual(self.events[-1][0], {"m": "app"})
+        self.assertIn("nas.example.org", [d["name"] for d in b.rebind_exceptions()])
+
+    def test_rebind_invalid_and_not_confirmed(self):
         from advdns import fritz
         b = self.box()
-        b.web.shell = lambda: ('main.init({sid:"x",pages:{netSet:{lua:"net/network_settings.lua"}},'
-                               'menu:{netSet:{txt:"Netzwerkeinstellungen"}}})')
-        self.assertEqual(b.pages()["netSet"], {"lua": "net/network_settings.lua", "js": "",
-                                               "txt": "Netzwerkeinstellungen"})
+        with self.assertRaises(fritz.FritzError) as e:
+            b.add_rebind_exception("bad name")
+        self.assertEqual(e.exception.code, "fritz_invalid_hostname")
+        mock_fritz.STATE["tfa_polls"] = 0
+        b.second_factor = lambda methods: (lambda: True)
+        with self.assertRaises(fritz.FritzError) as e:
+            b.add_rebind_exception("x.example.com")
+        self.assertEqual(e.exception.code, "fritz_2fa_not_confirmed")
+        self.assertNotIn("x.example.com", [d["name"] for d in b.rebind_exceptions()])
+        self.assertFalse(mock_fritz.STATE["rest_pending"])  # cancelled at the box
+
+    def test_rest_session_renewed(self):
+        b = self.box()
+        b.rebind_exceptions()
+        mock_fritz.STATE["sid"] = "expired000000000"  # the box ended the session
+        self.assertEqual(len(b.rebind_exceptions()), 1)
+
+    def test_cgi_rebind_job(self):
+        _, d = cgi_call({"action": "fritz_check"})
+        self.assertEqual(d["rebind_exceptions"], [{"uid": "exc1", "name": "other.example"}])
+        _, d = cgi_call({"action": "fritz_job_start", "job": "rebind_add", "params": {"name": "git.example.com"}})
+        _, j = cgi_call({"action": "fritz_job", "id": d["job"]})
+        self.assertEqual(j["job"]["state"], "done", j)
+        self.assertIn("git.example.com", [x["name"] for x in mock_fritz.STATE["excepted"]])
 
     def test_cgi_job_and_secrets(self):
         _, d = cgi_call({"action": "fritz_get"})

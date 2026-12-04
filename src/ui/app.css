@@ -523,3 +523,12 @@ textarea { resize: vertical; }
   font-family: var(--mono, monospace);
   letter-spacing: 0.2em;
 }
+
+.plain-list {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+}
+.plain-list li {
+  padding: 4px 0;
+}

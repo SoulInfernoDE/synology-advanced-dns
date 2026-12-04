@@ -410,27 +410,17 @@ def act_fritz_check(p):
         facts = box.check()
         sharings = box.sharings()
         devices = box.devices()
+        try:
+            rebind = box.rebind_exceptions()
+        except fritz.FritzError:
+            rebind = None
     except fritz.FritzError as e:
         _fritz_fail(e)
     finally:
         box.close()
     st = store.load_state()
     respond({"ok": True, "facts": facts, "sharings": sharings, "devices": devices, "nas_ipv4": _nas_ipv4(),
-             "net": st.get("net", {})})
-
-
-def act_fritz_fields(p):
-    """Diagnosis: find the network settings page and list the NAMES (never
-    values) of its fields."""
-    try:
-        box = fritzcfg.open_box()
-        try:
-            result = box.diagnose_network_page()
-        finally:
-            box.close()
-    except fritz.FritzError as e:
-        _fritz_fail(e)
-    respond(dict(result, ok=True))
+             "net": st.get("net", {}), "rebind_exceptions": rebind})
 
 
 def act_fritz_job_start(p):
@@ -497,7 +487,6 @@ ACTIONS = {
     "fritz_save": act_fritz_save,
     "fritz_forget": act_fritz_forget,
     "fritz_check": act_fritz_check,
-    "fritz_fields": act_fritz_fields,
     "fritz_job_start": act_fritz_job_start,
     "fritz_job": act_fritz_job,
     "fritz_job_cancel": act_fritz_job_cancel,

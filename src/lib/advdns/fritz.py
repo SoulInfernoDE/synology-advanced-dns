@@ -12,8 +12,11 @@ by its SHA-256 fingerprint (confirmed when the login is saved):
   The fields are exactly those the page script of FRITZ!OS 8 sends
   (internet/port_edit.js).
 
-Changes may need a second factor: someone presses a button on the box or
-dials a code on a telephone connected to it. The caller passes a callback
+The DNS rebind exceptions are kept through the REST API of FRITZ!OS 8
+(/api/v0/generic/dns_excepted_domains), as the page "Network Settings" does.
+
+Changes may need a second factor: an authenticator code, a button on the box
+or a code dialled on a telephone connected to it. The caller passes a callback
 that shows the instructions and can cancel the wait.
 
 The DS-Lite status comes from UPnP IGD (port 49000, no login; see netinfo).
@@ -413,11 +416,26 @@ class Web:
             raise FritzError("fritz_bad_answer")
         return ans if isinstance(ans, dict) else {}
 
-    def shell(self):
-        """The logged-in start page (it carries the page list of the menu)."""
-        self.login()
-        raw = self._post("/index.lua", {"sid": self.sid})
-        return raw.decode("utf-8", "replace")
+    def rest(self, method, path, payload=None):
+        """REST API of FRITZ!OS 8 (/api/v0/...). Returns (HTTP status,
+        decoded JSON or None). An ended session is answered with a session
+        error and nothing is changed: log in again and send once more."""
+        body = None if payload is None else json.dumps(payload).encode()
+        for attempt in range(2):
+            self.login()
+            headers = {"Authorization": "AVM-SID " + self.sid, "Accept": "application/json"}
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+            st, _, raw = self.conn.send(method, "/api/v0/" + path, body, headers)
+            try:
+                ans = json.loads(raw) if raw.strip() else None
+            except ValueError:
+                raise FritzError("fritz_bad_answer")
+            if attempt == 0 and rest_error_code(ans) in REST_SESSION_ENDED:
+                self.sid = ""
+                continue
+            return st, ans
+        raise FritzError("fritz_session_ended")
 
     def close(self):
         if self.sid:
@@ -427,6 +445,24 @@ class Web:
                 pass
             self.sid = ""
         self.conn.close()
+
+
+# REST error codes (FRITZ!OS 8, js3/error-object.js): ended session, second
+# factor required, too many requests.
+REST_SESSION_ENDED = {202, 3000, 3001}
+REST_SECOND_FACTOR = {3008, 3009, 3010, 3011}
+REST_TOO_MANY = {302, 303, 304, 3003}
+_HOSTNAME = re.compile(r"^(?=.{1,253}$)(\*\.)?([A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9-]{1,63}$")
+
+
+def rest_error_code(answer):
+    if isinstance(answer, dict) and isinstance(answer.get("errors"), list) and answer["errors"]:
+        first = answer["errors"][0]
+        try:
+            return int(first.get("code") or 0) if isinstance(first, dict) else 0
+        except (TypeError, ValueError):
+            return 0
+    return 0
 
 
 # --- Port sharings -----------------------------------------------------------
@@ -569,111 +605,98 @@ class Box:
                               "active": bool(d.get("active"))}
         return sorted(found.values(), key=lambda d: (not d["active"], d["name"].lower()))
 
-    def page_fields(self, page):
-        """Names (never values) of the fields a page answers with, for adding
-        support for further settings safely."""
-        ans = self.web.data(page, {"xhrId": "all", "no_sidrenew": ""})
-        names = set()
-
-        def walk(obj, prefix):
-            if isinstance(obj, dict):
-                for k, v in obj.items():
-                    walk(v, "%s.%s" % (prefix, k) if prefix else str(k))
-            elif isinstance(obj, list):
-                walk(obj[0] if obj else None, prefix + "[]")
-            else:
-                names.add(prefix)
-        if "_html" in ans:
-            names |= {"input:" + n for n in re.findall(r'name="([^"]{1,64})"', ans["_html"])}
-        else:
-            walk(ans, "")
-        return sorted(names)[:400]
-
-    def pages(self):
-        """Page ids of the web interface with their script and menu text:
-        {pid: {"lua": ..., "txt": ...}} (read from the logged-in start page)."""
-        html = self.web.shell()
-
-        def obj(key):
-            m = re.search(r'"%s"\s*:\s*\{' % key, html)
-            if not m:
-                return {}
-            i, depth = m.end() - 1, 0
-            for j in range(i, min(len(html), i + 2000000)):
-                c = html[j]
-                if c == "{":
-                    depth += 1
-                elif c == "}":
-                    depth -= 1
-                    if depth == 0:
-                        try:
-                            v = json.loads(html[i:j + 1])
-                        except ValueError:
-                            return {}
-                        return v if isinstance(v, dict) else {}
-            return {}
-        pages, menu = obj("pages"), obj("menu")
-        self._raw_pages, self._raw_menu, self._shell = pages, menu, html
-        if not pages:
-            # Not plain JSON (e.g. a JavaScript object literal): pick the
-            # entries by pattern instead.
-            for pid, lua in re.findall(r'"?([A-Za-z0-9_]{2,40})"?\s*:\s*\{\s*"?lua"?\s*:\s*"([^"]{1,120})"', html):
-                pages[pid] = {"lua": lua}
-        if not menu:
-            for pid, txt in re.findall(r'"?([A-Za-z0-9_]{2,40})"?\s*:\s*\{[^{}]{0,400}?"?txt"?\s*:\s*"([^"]{1,80})"', html):
-                menu.setdefault(pid, {"txt": txt})
-        out = {}
-        for pid in set(pages) | set(menu):
-            p = pages.get(pid) if isinstance(pages.get(pid), dict) else {}
-            m = menu.get(pid) if isinstance(menu.get(pid), dict) else {}
-            out[str(pid)[:64]] = {"lua": str(p.get("lua") or "")[:120], "js": str(p.get("js") or "")[:120],
-                                  "txt": str(m.get("txt") or "")[:80]}
-        return out
-
-    def diagnose_network_page(self):
-        """Find the page "Network settings" (DNS rebind protection) and list
-        the names of its fields - never values - to add the rebind
-        exceptions safely. Read only, like opening the page."""
-        pages = self.pages()
-        hits = []
-        for pid, p in pages.items():
-            text = " ".join((pid, p["lua"], p["js"], p["txt"])).lower()
-            if re.search(r"netzwerkeinstellung|network settings|rebind|netset|net_set|netsettings", text):
-                hits.append(pid)
-        hits = sorted(hits)[:4]
-
-        def meta(d):
-            out = {}
-            for k, v in (d or {}).items() if isinstance(d, dict) else []:
-                out[str(k)[:40]] = v if isinstance(v, (bool, int)) else str(v)[:160]
-            return out
-        raw_p, raw_m = getattr(self, "_raw_pages", {}), getattr(self, "_raw_menu", {})
-        detail = {}
-        for pid in hits:
-            kids = [k for k, m in raw_m.items() if isinstance(m, dict) and pid in (m.get("par"), m.get("parent"))]
-            entry = raw_m.get(pid) if isinstance(raw_m.get(pid), dict) else {}
-            for key in ("sub", "tab"):
-                if isinstance(entry.get(key), dict):
-                    kids += list(entry[key])
-                elif isinstance(entry.get(key), list):
-                    kids += [str(x) for x in entry[key]]
-            detail[pid] = {"page": meta(raw_p.get(pid)), "menu": meta(entry),
-                           "children": {k: {"page": meta(raw_p.get(k)), "menu": meta(raw_m.get(k))}
-                                        for k in sorted(set(kids))[:20]}}
-        # Where the start page mentions the rebind protection or the REST API
-        # (session ids are blanked out).
-        shell = re.sub(r"\b[0-9a-f]{16}\b", "<sid>", getattr(self, "_shell", "") or "")
-        snippets = []
-        for m in re.finditer(r"rebind|api/v0", shell, re.I):
-            snippets.append(shell[max(0, m.start() - 80):m.end() + 80].replace("\n", " "))
-            if len(snippets) >= 12:
-                break
-        return {"pages_total": len(pages), "detail": detail, "snippets": snippets,
-                "net_pages": sorted("%s | %s | %s" % (pid, p["lua"] or p["js"], p["txt"]) for pid, p in pages.items()
-                                    if "net" in (pid + p["lua"] + p["js"]).lower())[:60],
-                "fields": {pid: self.page_fields(pid) for pid in hits}}
+    def rebind_exceptions(self):
+        """Names excepted from the DNS rebind protection: [{"uid", "name"}].
+        None when the box has no REST API for it (older FRITZ!OS)."""
+        st, ans = self.web.rest("GET", "generic/dns_excepted_domains")
+        if st != 200 or not isinstance(ans, dict):
+            return None
+        out = []
+        for d in ans.get("domain") or []:
+            if isinstance(d, dict) and d.get("UID") and d.get("name"):
+                out.append({"uid": str(d["UID"])[:64], "name": str(d["name"])[:253]})
+        return sorted(out, key=lambda d: d["name"])
 
     # changing
+
+    def _rest_write(self, method, path, payload=None):
+        """A changing REST call; asks for the second factor when the box wants one."""
+        for _ in range(3):
+            st, ans = self.web.rest(method, path, payload)
+            code = rest_error_code(ans)
+            if st == 200 and not code:
+                return ans
+            if code in REST_SECOND_FACTOR:
+                self._rest_second_factor()
+                continue
+            if code in REST_TOO_MANY:
+                raise FritzError("fritz_busy")
+            msg = ""
+            if isinstance(ans, dict) and isinstance(ans.get("errors"), list) and ans["errors"]:
+                first = ans["errors"][0]
+                msg = str(first.get("message") or "")[:160] if isinstance(first, dict) else ""
+            raise FritzError("fritz_not_saved", msg or ("HTTP %d" % st))
+        raise FritzError("fritz_2fa_not_confirmed")
+
+    def _rest_second_factor(self):
+        """Second factor of the REST pages (js3 two-factor-auth dialog):
+        PUT generic/rights twofactor_auth_start, then GET generic/rights until
+        twofactor_auth_active is "1"; an authenticator code goes to
+        PUT generic/boxusers/user/<uid> googleauth_check_token."""
+        self.web.rest("PUT", "generic/rights", {"twofactor_auth_start": "1"})
+        rights = self.web.rest("GET", "generic/rights")[1] or {}
+        err = str(rights.get("twofactor_auth_start_error") or "")
+        if err == "91":
+            raise FritzError("fritz_2fa_busy")
+        if err == "92":
+            raise FritzError("fritz_2fa_blocked")
+        state = str(rights.get("twofactor_auth_state") or "")
+        if rights.get("twofactor_auth_active") == "1":
+            return
+        if not state:
+            raise FritzError("fritz_2fa_not_confirmed", "no confirmation started")
+        user = str(rights.get("boxuser_UID") or "")
+        app = "googleauth" in state.partition(";")[0].split(",") and bool(user)
+        cancelled = self.second_factor(web_methods(state, app))
+        deadline = time.time() + SECOND_FACTOR_TIMEOUT
+        while not cancelled() and time.time() < deadline:
+            code = self.code_source() if app else None
+            if code:
+                st, ans = self.web.rest("PUT", "generic/boxusers/user/" + urllib.parse.quote(user, safe=""),
+                                        {"googleauth_check_token": code})
+                self.code_result(st == 200 and not rest_error_code(ans))
+            rights = self.web.rest("GET", "generic/rights")[1] or {}
+            if rights.get("twofactor_auth_active") == "1":
+                return
+            if not rights.get("twofactor_auth_state"):
+                break
+            time.sleep(1)
+        try:
+            self.web.rest("PUT", "generic/rights", {"twofactor_auth_cancel": "1"})
+        except FritzError:
+            pass
+        raise FritzError("fritz_2fa_not_confirmed")
+
+    def add_rebind_exception(self, name):
+        name = str(name or "").strip().rstrip(".").lower()
+        if not _HOSTNAME.match(name):
+            raise FritzError("fritz_invalid_hostname")
+        current = self.rebind_exceptions()
+        if current is None:
+            raise FritzError("fritz_no_rest")
+        if any(d["name"].lower() == name for d in current):
+            return
+        self._rest_write("POST", "generic/dns_excepted_domains/domain", {"name": name})
+        if not any(d["name"].lower() == name for d in self.rebind_exceptions() or []):
+            raise FritzError("fritz_not_applied")
+
+    def remove_rebind_exception(self, uid):
+        current = self.rebind_exceptions() or []
+        if not any(d["uid"] == uid for d in current):
+            raise FritzError("fritz_no_exception")
+        self._rest_write("DELETE", "generic/dns_excepted_domains/domain/" + urllib.parse.quote(uid, safe=""))
+        if any(d["uid"] == uid for d in self.rebind_exceptions() or []):
+            raise FritzError("fritz_not_applied")
 
     def set_upnp_status(self, enabled):
         info = self.tr.call("X_AVM-DE_UPnP", "GetInfo")

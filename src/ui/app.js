@@ -848,7 +848,28 @@
     for (const rs of Object.values((S.data.state || {}).records || {})) {
       for (const tp of ["AAAA", "A"]) if ((rs[tp] || {}).rebind) rebindNames.push(rs.name);
     }
-    const fieldsBox = el("div");
+    // DNS rebind exceptions: the names Advanced DNS manages and the ones the
+    // router hides get a button; existing exceptions can be removed.
+    const exc = r.rebind_exceptions;
+    const excNames = new Set((exc || []).map((d) => d.name.toLowerCase()));
+    const wanted = [...new Set([...rebindNames, ...(S.data.records || []).map((x) => x.name)])]
+      .filter((n) => !excNames.has(n.toLowerCase())).sort();
+    const rebindPanel = exc === null || exc === undefined ? notice("info", t("fritz.rebind_manual")) : el("div", null,
+      el("h3", null, t("fritz.rebind_title")),
+      exc.length ? el("ul", { class: "plain-list" }, exc.map((d) => el("li", null, el("span", { class: "mono" }, anon(d.name)), " ",
+        button(t("common.remove"), {
+          small: true, kind: "danger", onclick: async () => {
+            if (!window.confirm(t("fritz.rebind_remove_confirm", { name: d.name }))) return;
+            if (await fritzJob(jobBox, "rebind_remove", { id: d.uid })) show("fritz");
+          }
+        })))) : el("p", { class: "muted" }, t("fritz.rebind_none")),
+      wanted.length ? el("div", null, el("p", { class: "help" }, t("fritz.rebind_add_help")),
+        el("ul", { class: "plain-list" }, wanted.map((n) => el("li", null, el("span", { class: "mono" }, anon(n)), " ",
+          rebindNames.includes(n) ? pill("warn", t("fritz.rebind_hidden")) : null, " ",
+          button(t("fritz.rebind_add"), {
+            small: true, kind: rebindNames.includes(n) ? "primary" : "secondary",
+            onclick: async () => { if (await fritzJob(jobBox, "rebind_add", { name: n })) show("fritz"); }
+          }))))) : null);
     const settingsPanel = el("section", { class: "panel" }, el("h2", null, t("fritz.box_title", { model: r.facts.model || "FRITZ!Box" })),
       el("p", { class: "muted" }, r.facts.firmware || ""),
       el("dl", { class: "facts" },
@@ -858,24 +879,7 @@
         el("dt", null, t("fritz.rebind")), el("dd", null,
           rebindNames.length ? pill("warn", t("fritz.rebind_missing", { names: anon([...new Set(rebindNames)].join(", ")) }))
             : pill("ok", t("fritz.rebind_ok")))),
-      notice("info", t("fritz.rebind_manual"), " ",
-        button(t("fritz.fields_button"), {
-          small: true, onclick: async () => {
-            fill(fieldsBox, el("p", { class: "loading" }, t("common.loading")));
-            const f = await api("fritz_fields", {});
-            if (!f.ok) {
-              fill(fieldsBox, notice("error", errText(f.error, f.detail)));
-              return;
-            }
-            const lines = ["pages: " + f.pages_total, "", "net pages:"].concat(f.net_pages, [""]);
-            for (const [pid, d] of Object.entries(f.detail || {})) lines.push("== detail " + pid, JSON.stringify(d, null, 1), "");
-            if ((f.snippets || []).length) lines.push("== snippets", ...f.snippets, "");
-            for (const [pid, names] of Object.entries(f.fields || {})) lines.push("== fields " + pid, ...names, "");
-            if (!Object.keys(f.fields || {}).length) lines.push(t("fritz.fields_none"));
-            fill(fieldsBox, el("p", { class: "help" }, t("fritz.fields_help")), el("pre", { class: "log" }, lines.join("\n")));
-          }
-        })),
-      fieldsBox);
+      rebindPanel);
 
     // Sharings
     const rows = r.sharings.map((s) => el("tr", null,

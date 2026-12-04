@@ -102,6 +102,8 @@ Mit Anmeldung (Reiter *FRITZ!Box*; ein FRITZ!Box-Benutzer mit dem Recht
   die UPnP-Statusinformationen und verborgene veröffentlichte Namen
   (DNS-Rebind-Schutz) anzeigen,
 - die UPnP-Statusinformationen einschalten (TR-064),
+- die verwalteten Namen als DNS-Rebind-Ausnahmen eintragen und Ausnahmen
+  entfernen (REST-API von FRITZ!OS 8, wie die Seite „Netzwerkeinstellungen“),
 - Portfreigaben für IPv4 und IPv6 auflisten, anlegen, schalten und entfernen,
   für die NAS (zum Beispiel HTTPS auf Port 443 zum DSM-Reverse-Proxy) oder ein
   anderes Gerät (Weboberfläche, mit denselben Feldern wie die FRITZ!Box-Seite).
@@ -114,9 +116,7 @@ Code aus der Authenticator-App eingeben (wenn an der Box eingerichtet), Taste
 an der Box drücken oder Code am Telefon wählen. Sie laufen als
 Hintergrundauftrag und warten bis zu zwei Minuten; ein falscher Code lässt
 sich korrigieren. TR-064 (nur für den UPnP-Schalter genutzt) kennt nur Taste
-und Telefon. Rebind-Ausnahmen setzen ist noch nicht
-automatisiert; ein Diagnose-Knopf zeigt die Feldnamen der Seite
-Netzwerkeinstellungen (keine Werte), damit es sicher ergänzt werden kann.
+und Telefon.
 
 ## IONOS
 
@@ -186,7 +186,7 @@ tools/render-icons.sh         # PNG-Icons aus assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 49 Tests, IONOS-API und DNS als Mock, ohne Netz
+python3 -m unittest discover -s tests -v   # 51 Tests, IONOS-API und DNS als Mock, ohne Netz
 python3 tests/check_i18n.py                # Übersetzungskataloge
 python3 tests/dev_env.py 8098              # Oberfläche mit Mock-Daten auf http://127.0.0.1:8098
 ```
