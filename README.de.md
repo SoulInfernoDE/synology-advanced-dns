@@ -89,6 +89,35 @@ Eine FRITZ!Box meldet die WAN-Adresse nur, wenn *Heimnetz › Netzwerk ›
 Netzwerkeinstellungen › Statusinformationen über UPnP übertragen*
 eingeschaltet ist.
 
+## FRITZ!Box (optional)
+
+Ohne Anmeldung fragt Advanced DNS eine FRITZ!Box schon über UPnP, ob sie
+einen DS-Lite-Tunnel nutzt (`X_AVM_DE_GetDsliteStatus`) – das klarste Zeichen,
+dass die IPv4 nicht erreichbar ist.
+
+Mit Anmeldung (Reiter *FRITZ!Box*; ein FRITZ!Box-Benutzer mit dem Recht
+„FRITZ!Box Einstellungen“) kann es außerdem:
+
+- die Art des Internetanschlusses (DS-Lite, Carrier-Grade-NAT, Dual Stack),
+  die UPnP-Statusinformationen und verborgene veröffentlichte Namen
+  (DNS-Rebind-Schutz) anzeigen,
+- die UPnP-Statusinformationen einschalten (TR-064),
+- Portfreigaben für IPv4 und IPv6 auflisten, anlegen, schalten und entfernen,
+  für die NAS (zum Beispiel HTTPS auf Port 443 zum DSM-Reverse-Proxy) oder ein
+  anderes Gerät (Weboberfläche, mit denselben Feldern wie die FRITZ!Box-Seite).
+
+Das eigene Zertifikat der Box wird beim Speichern der Anmeldung festgehalten;
+das Kennwort wird nie übertragen (HTTP-Digest für TR-064,
+PBKDF2-Challenge für die Weboberfläche) und wie die DNS-Schlüssel gespeichert.
+Änderungen, die die FRITZ!Box bestätigt haben will, zeigen die Anweisung:
+Code aus der Authenticator-App eingeben (wenn an der Box eingerichtet), Taste
+an der Box drücken oder Code am Telefon wählen. Sie laufen als
+Hintergrundauftrag und warten bis zu zwei Minuten; ein falscher Code lässt
+sich korrigieren. TR-064 (nur für den UPnP-Schalter genutzt) kennt nur Taste
+und Telefon. Rebind-Ausnahmen setzen ist noch nicht
+automatisiert; ein Diagnose-Knopf zeigt die Feldnamen der Seite
+Netzwerkeinstellungen (keine Werte), damit es sicher ergänzt werden kann.
+
 ## IONOS
 
 Advanced DNS nutzt die offizielle IONOS-DNS-API
@@ -157,7 +186,7 @@ tools/render-icons.sh         # PNG-Icons aus assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 37 Tests, IONOS-API und DNS als Mock, ohne Netz
+python3 -m unittest discover -s tests -v   # 47 Tests, IONOS-API und DNS als Mock, ohne Netz
 python3 tests/check_i18n.py                # Übersetzungskataloge
 python3 tests/dev_env.py 8098              # Oberfläche mit Mock-Daten auf http://127.0.0.1:8098
 ```

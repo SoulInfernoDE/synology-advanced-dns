@@ -291,7 +291,7 @@
   // ---------------------------------------------------------------------------
 
   const S = { data: null, tab: "overview", anon: anonOn(), zones: [] };
-  const TABS = ["overview", "records", "accounts", "settings", "log", "help"];
+  const TABS = ["overview", "records", "accounts", "fritz", "settings", "log", "help"];
 
   async function reload() {
     const r = await api("status");
@@ -677,6 +677,263 @@
   }
 
   // ---------------------------------------------------------------------------
+  // FRITZ!Box
+  // ---------------------------------------------------------------------------
+
+  function tfaText(m) {
+    return t("fritz.tfa_" + (m.m || "box"), { code: m.code || "" });
+  }
+
+  // Run a FRITZ!Box change as a background job; shows the progress and the
+  // instructions for the confirmation on the box in `box`.
+  async function fritzJob(box, job, params) {
+    const start = await api("fritz_job_start", { job: job, params: params });
+    if (!start.ok) {
+      fill(box, notice("error", errText(start.error, start.detail)));
+      return false;
+    }
+    const id = start.job;
+    // The confirmation box is built once, so a half-typed code survives polling.
+    let tfaBox = null;
+    let codeMsg = null;
+    let lastCheck = 0;
+    for (let i = 0; i < 200; i++) {
+      const r = await api("fritz_job", { id: id });
+      const j = r.ok ? r.job : { state: "failed", error: r.error };
+      if (j.state === "done") {
+        fill(box, notice("ok", t("fritz.job_done", { what: t("fritz.job_" + job) })));
+        return true;
+      }
+      if (j.state === "failed") {
+        fill(box, notice("error", t("fritz.job_failed", { what: t("fritz.job_" + job) }), " ", errText(j.error, j.detail)));
+        return false;
+      }
+      if (j.state === "waiting_2fa") {
+        if (!tfaBox) {
+          const methods = j.methods || [];
+          const app = methods.some((m) => m.m === "app");
+          codeMsg = el("div");
+          let codeForm = null;
+          if (app) {
+            const code = input({ inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", placeholder: "123456",
+              class: "code-input" });
+            const send = button(t("fritz.code_confirm"), {
+              kind: "primary", small: true, onclick: async () => {
+                const v = code.value.replace(/\s/g, "");
+                if (!/^[0-9]{6}$/.test(v)) {
+                  fill(codeMsg, el("div", { class: "warn-text" }, t("err.fritz_invalid_code")));
+                  return;
+                }
+                const res = await api("fritz_job_code", { id: id, code: v });
+                code.value = "";
+                fill(codeMsg, res.ok ? el("div", { class: "muted" }, t("fritz.code_sent")) : el("div", { class: "warn-text" }, errText(res.error)));
+              }
+            });
+            code.addEventListener("keydown", (e) => { if (e.key === "Enter") send.click(); });
+            codeForm = el("div", { class: "code-row" }, code, send);
+            setTimeout(() => code.focus(), 0);
+          }
+          tfaBox = notice("warn", el("strong", null, t("fritz.tfa_title")),
+            el("ul", null, methods.map((m) => el("li", null, tfaText(m), m.m === "app" ? codeForm : null))),
+            codeMsg,
+            button(t("common.cancel"), { small: true, onclick: () => api("fritz_job_cancel", { id: id }) }));
+          fill(box, tfaBox);
+        }
+        if (j.code_checked && j.code_checked !== lastCheck) {
+          lastCheck = j.code_checked;
+          fill(codeMsg, el("div", { class: j.code_error ? "warn-text" : "muted" }, j.code_error ? t("fritz.code_wrong") : t("fritz.code_ok")));
+        }
+      } else {
+        fill(box, el("p", { class: "loading" }, t("fritz.job_running", { what: t("fritz.job_" + job) })));
+      }
+      await new Promise((res) => setTimeout(res, 1500));
+    }
+    return false;
+  }
+
+  function fritzLoginForm(info, view) {
+    const host = input({ value: info.host || info.default_host || "", placeholder: "fritz.box" });
+    const step2 = el("div");
+    const msg = el("div");
+    let probed = null;
+    const connect = button(t("fritz.connect"), {
+      kind: "primary", onclick: async () => {
+        connect.disabled = true;
+        fill(msg, el("p", { class: "loading" }, t("common.loading")));
+        const r = await api("fritz_probe", { host: host.value.trim() });
+        connect.disabled = false;
+        if (!r.ok) {
+          fill(msg, notice("error", errText(r.error, r.detail)));
+          return;
+        }
+        fill(msg, null);
+        probed = r;
+        const user = r.users.length ? select(r.users.map((u) => [u, u]), info.user && r.users.includes(info.user) ? info.user : r.users[0])
+          : input({ value: info.user || "" });
+        const pw = input({ type: "password", autocomplete: "new-password", placeholder: info.configured ? t("accounts.key_keep") : "" });
+        const save = button(t("fritz.login_save"), {
+          kind: "primary", onclick: async () => {
+            save.disabled = true;
+            fill(msg, el("p", { class: "loading" }, t("fritz.login_testing")));
+            const res = await api("fritz_save", { host: probed.host, user: user.value, password: pw.value, fingerprint: probed.fingerprint });
+            save.disabled = false;
+            pw.value = "";
+            if (!res.ok) {
+              fill(msg, notice("error", errText(res.error, res.detail)));
+              return;
+            }
+            toast(t("fritz.login_saved", { model: res.facts.model || "FRITZ!Box" }));
+            show("fritz");
+          }
+        });
+        fill(step2,
+          r.fingerprint ? notice("info", t("fritz.cert_info"), " ", el("div", { class: "mono" }, r.fingerprint)) : null,
+          field(t("fritz.user"), user, t("fritz.user_help")),
+          field(t("fritz.password"), pw),
+          el("div", { class: "actions" }, save));
+      }
+    });
+    return el("section", { class: "panel" }, el("h2", null, t("fritz.login_title")),
+      el("p", { class: "muted" }, t("fritz.login_intro")),
+      el("div", { class: "form" }, field(t("fritz.host"), host, t("fritz.host_help")),
+        el("div", { class: "actions" }, connect), step2, msg));
+  }
+
+  function viewFritz() {
+    const box = el("div", null, el("p", { class: "loading" }, t("common.loading")));
+    viewFritzAsync(box);
+    return box;
+  }
+
+  async function viewFritzAsync(view) {
+    const info = await api("fritz_get");
+    const head = el("div", { class: "page-head" }, headTitle(t("tab.fritz")));
+    if (!info.ok) {
+      fill(view, head, notice("error", errText(info.error)));
+      return;
+    }
+    if (!info.configured) {
+      fill(view, head, fritzLoginForm(info, view));
+      return;
+    }
+    fill(view, head, el("p", { class: "loading" }, t("fritz.reading")));
+    const r = await api("fritz_check");
+    const jobBox = el("div", { class: "job-banner", role: "status" });
+    const loginBar = el("p", { class: "muted" }, t("fritz.logged_in", { user: info.user, host: anon(info.host) }), " ",
+      button(t("fritz.login_change"), { small: true, onclick: () => fill(view, head, fritzLoginForm(info, view)) }), " ",
+      button(t("fritz.login_remove"), {
+        small: true, kind: "danger", onclick: async () => {
+          if (!window.confirm(t("fritz.login_remove_confirm"))) return;
+          await api("fritz_forget");
+          show("fritz");
+        }
+      }));
+    if (!r.ok) {
+      fill(view, head, loginBar, notice("error", errText(r.error, r.detail)));
+      return;
+    }
+    const net = r.net || {};
+    const router = net.router || {};
+    let line;
+    const dsliteReasons = ["router_dslite_tunnel", "router_dslite", "router_no_ipv4"];
+    if (router.dslite === true || dsliteReasons.includes(net.reason)) line = pill("warn", t("fritz.line_dslite"));
+    else if (["router_cgnat", "outside_not_public"].includes(net.reason)) line = pill("warn", t("fritz.line_cgnat"));
+    else if (net.reason === "no_ipv4") line = pill("warn", t("fritz.line_ipv6only"));
+    else if (net.verdict === "reachable") line = pill("ok", t("fritz.line_dualstack"));
+    else line = pill("", t("fritz.line_unknown"));
+    const upnpOn = r.facts.upnp_status;
+
+    // Connection and settings
+    const rebindNames = [];
+    for (const rs of Object.values((S.data.state || {}).records || {})) {
+      for (const tp of ["AAAA", "A"]) if ((rs[tp] || {}).rebind) rebindNames.push(rs.name);
+    }
+    const fieldsBox = el("div");
+    const settingsPanel = el("section", { class: "panel" }, el("h2", null, t("fritz.box_title", { model: r.facts.model || "FRITZ!Box" })),
+      el("p", { class: "muted" }, r.facts.firmware || ""),
+      el("dl", { class: "facts" },
+        el("dt", null, t("fritz.line")), el("dd", null, line, " ", net.reason ? tOr("reason." + net.reason, "") : ""),
+        el("dt", null, t("fritz.upnp")), el("dd", null, pill(upnpOn ? "ok" : "warn", upnpOn ? t("fritz.on") : t("fritz.off")), " ",
+          upnpOn ? null : button(t("fritz.upnp_enable"), { small: true, onclick: async () => { if (await fritzJob(jobBox, "upnp_status", { enabled: true })) show("fritz"); } })),
+        el("dt", null, t("fritz.rebind")), el("dd", null,
+          rebindNames.length ? pill("warn", t("fritz.rebind_missing", { names: anon([...new Set(rebindNames)].join(", ")) }))
+            : pill("ok", t("fritz.rebind_ok")))),
+      notice("info", t("fritz.rebind_manual"), " ",
+        button(t("fritz.fields_button"), {
+          small: true, onclick: async () => {
+            fill(fieldsBox, el("p", { class: "loading" }, t("common.loading")));
+            const f = await api("fritz_fields", { page: "netSet" });
+            fill(fieldsBox, f.ok ? [el("p", { class: "help" }, t("fritz.fields_help")), el("pre", { class: "log" }, f.fields.join("\n"))]
+              : notice("error", errText(f.error, f.detail)));
+          }
+        })),
+      fieldsBox);
+
+    // Sharings
+    const rows = r.sharings.map((s) => el("tr", null,
+      el("td", null, el("strong", null, s.name)),
+      el("td", null, anon(s.device)),
+      el("td", { class: "mono" }, s.protocol + " " + s.external_port + (s.internal_port !== s.external_port ? " → " + s.internal_port : "")),
+      el("td", null, t("fritz.versions_" + s.ip_versions)),
+      el("td", null, pill(s.enabled ? "ok" : "", s.enabled ? t("fritz.on") : t("fritz.off"))),
+      el("td", { class: "actions" },
+        s.kind === "port" ? button(s.enabled ? t("fritz.switch_off") : t("fritz.switch_on"), {
+          small: true, onclick: async () => { if (await fritzJob(jobBox, "sharing_enable", { id: s.id, enabled: !s.enabled })) show("fritz"); }
+        }) : null,
+        s.kind === "port" ? button(t("common.remove"), {
+          small: true, kind: "danger", onclick: async () => {
+            if (!window.confirm(t("fritz.remove_confirm", { name: s.name, device: s.device }))) return;
+            if (await fritzJob(jobBox, "sharing_remove", { id: s.id })) show("fritz");
+          }
+        }) : el("span", { class: "muted" }, t("fritz.myfritz")))));
+
+    // New sharing
+    const nas = r.devices.find((d) => d.address && d.address === r.nas_ipv4);
+    const device = select(r.devices.map((d) => [d.id, (nas && d.id === nas.id ? t("fritz.this_nas") + " – " : "") + anon(d.name) +
+      (d.address ? " (" + anon(d.address) + ")" : "")]), nas ? nas.id : (r.devices[0] || {}).id);
+    const names = (S.data.records || []).map((x) => x.name);
+    const dl = el("datalist", { id: "fritz-names" }, names.map((n) => el("option", { value: "HTTPS " + n })));
+    const name = input({ value: names.length ? "HTTPS " + names[0] : "HTTPS", list: "fritz-names", maxlength: "64" });
+    const proto = select([["TCP", "TCP"], ["UDP", "UDP"]], "TCP");
+    const ext = input({ type: "number", min: "1", max: "65535", value: "443" });
+    const intp = input({ type: "number", min: "1", max: "65535", value: "443" });
+    const dslite = net.verdict === "unreachable";
+    const versions = select([["ipv6", t("fritz.versions_ipv6")], ["ipv4", t("fritz.versions_ipv4")], ["ipv4_ipv6", t("fritz.versions_ipv4_ipv6")]],
+      dslite ? "ipv6" : "ipv4_ipv6");
+    const hint = el("div");
+    const updHint = () => fill(hint, dslite && versions.value !== "ipv6" ? notice("warn", t("fritz.ipv4_on_dslite")) : null);
+    versions.addEventListener("change", updHint);
+    updHint();
+    const add = button(t("fritz.add"), {
+      kind: "primary", onclick: async () => {
+        add.disabled = true;
+        const ok = await fritzJob(jobBox, "sharing_add", {
+          device_id: device.value, name: name.value.trim(), protocol: proto.value,
+          external_port: parseInt(ext.value, 10), internal_port: parseInt(intp.value, 10), ip_versions: versions.value
+        });
+        add.disabled = false;
+        if (ok) show("fritz");
+      }
+    });
+
+    fill(view, head, loginBar, jobBox, settingsPanel,
+      el("section", { class: "panel" }, el("h2", null, t("fritz.sharings")),
+        rows.length ? el("div", { class: "table-wrap" }, el("table", { class: "table" },
+          el("thead", null, el("tr", null, el("th", null, t("fritz.name")), el("th", null, t("fritz.device")),
+            el("th", null, t("fritz.port")), el("th", null, t("fritz.ip")), el("th", null, t("fritz.state")), el("th", null, ""))),
+          el("tbody", null, rows))) : el("p", { class: "muted" }, t("fritz.no_sharings"))),
+      el("section", { class: "panel" }, el("h2", null, t("fritz.new_title")), el("div", { class: "form" },
+        field(t("fritz.device"), device, t("fritz.device_help")),
+        field(t("fritz.name"), name), dl,
+        field(t("fritz.protocol"), proto),
+        field(t("fritz.port_ext"), ext),
+        field(t("fritz.port_int"), intp, t("fritz.port_help")),
+        field(t("fritz.ip"), versions), hint,
+        notice("warn", t("fritz.exposure")),
+        el("div", { class: "actions" }, add))));
+  }
+
+  // ---------------------------------------------------------------------------
   // Settings
   // ---------------------------------------------------------------------------
 
@@ -773,6 +1030,8 @@
     if (a.verdict) a.verdict = t("verdict." + a.verdict);
     if (a.change) a.change = tOr("change." + a.change, a.change);
     for (const k of ["wan", "ipv4", "old"]) if (a[k] === "") a[k] = t("overview.none");
+    if (typeof a.enabled === "boolean") a.enabled = a.enabled ? t("fritz.on") : t("fritz.off");
+    if (a.versions) a.versions = tOr("fritz.versions_" + a.versions, a.versions);
     const base = tOr("ev." + e.ev, e.ev, a).replace(/\{\w+\}/g, "–");
     return anon(base + (a.detail ? " — " + a.detail : ""));
   }
@@ -818,7 +1077,7 @@
   }
 
   const VIEWS = {
-    overview: viewOverview, records: viewRecords, accounts: viewAccounts,
+    overview: viewOverview, records: viewRecords, accounts: viewAccounts, fritz: viewFritz,
     settings: viewSettings, log: viewLog, help: viewHelp
   };
 

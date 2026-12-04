@@ -232,6 +232,7 @@ def upnp_wan(location, timeout=5):
         return {"ok": False, "error": "upnp_unreachable"}
     m = re.match(r"(https?://[^/]+)", location)
     base = m.group(1) if m else ""
+    dslite = dslite_status(root, base, timeout)
     for sv in root.iter(_NS + "service"):
         st = (sv.findtext(_NS + "serviceType") or "").strip()
         cu = (sv.findtext(_NS + "controlURL") or "").strip()
@@ -251,10 +252,32 @@ def upnp_wan(location, timeout=5):
                         status = (el.text or "").strip()
             except (http.HttpError, ET.ParseError):
                 pass
-            return {"ok": True, "wan": wan, "status": status}
+            res = {"ok": True, "wan": wan, "status": status}
+            if dslite is not None:
+                res["dslite"] = dslite
+            return res
         except (http.HttpError, ET.ParseError):
             continue
     return {"ok": False, "error": "upnp_no_wan_service"}
+
+
+def dslite_status(root, base, timeout=5):
+    """FRITZ!Box: X_AVM_DE_GetDsliteStatus of WANCommonInterfaceConfig (no
+    login needed). True: the box reaches the internet over a DS-Lite tunnel;
+    None: not offered (other routers) or no answer."""
+    for sv in root.iter(_NS + "service"):
+        st = (sv.findtext(_NS + "serviceType") or "").strip()
+        cu = (sv.findtext(_NS + "controlURL") or "").strip()
+        if not re.search(r":WANCommonInterfaceConfig:\d$", st) or not cu:
+            continue
+        control = cu if cu.startswith("http") else base + ("" if cu.startswith("/") else "/") + cu
+        try:
+            for el in _soap(control, st, "X_AVM_DE_GetDsliteStatus", timeout).iter():
+                if el.tag.endswith("NewX_AVM_DE_DsliteStatus"):
+                    return (el.text or "").strip() == "1"
+        except (http.HttpError, ET.ParseError):
+            return None
+    return None
 
 
 def router_wan(settings, cached_location=None):
@@ -306,6 +329,9 @@ def classify_ipv4(mode, outside, router, ipv6_works):
         return "unknown", "no_router_info"
     if router.get("status") not in ("", "Connected"):
         return "unknown", "router_disconnected"
+    if router.get("dslite") is True:
+        # The router itself says so (FRITZ!Box): DS-Lite tunnel, no own IPv4.
+        return "unreachable", "router_dslite_tunnel"
     wan = router.get("wan") or ""
     try:
         w = ipaddress.ip_address(wan) if wan else None

@@ -35,6 +35,7 @@ os.environ["ADVDNS_RUNTIME"] = RT
 os.environ["ADVDNS_PKG"] = "AdvancedDNS-test"
 
 from advdns import engine, log, netinfo, paths, store  # noqa: E402
+import mock_fritz  # noqa: E402
 import mock_server  # noqa: E402
 
 NAS6 = "2a02:8108:1234:5600:211:32ff:fe12:3456"
@@ -197,7 +198,7 @@ class EngineTests(unittest.TestCase):
             {"id": "o1", "name": "other.example.com", "type": "A", "content": "198.51.100.1", "ttl": 3600,
              "prio": 0, "disabled": False}], "example.org": []},
             echo4="80.187.10.20", echo6=NAS6, wan="", wan_status="Connected", fail={}, calls=[],
-            rebind=False, aaaa_filter=False, rebind_skip=["control.example.org"])
+            rebind=False, aaaa_filter=False, rebind_skip=["control.example.org"], dslite=None)
         # Control name outside the "home network" for the rebind check.
         zones = self.mock()["zones"]
         zones["example.org"] = [
@@ -498,6 +499,17 @@ class EngineTests(unittest.TestCase):
         _, d = cgi_call({"action": "account_hosts", "id": "acc000000001"})
         self.assertEqual(d["error"], "auth_failed")
 
+    def test_dslite_reported_by_router(self):
+        # FRITZ!Box: X_AVM_DE_GetDsliteStatus = 1 is proof, even with a WAN address.
+        self.mock(dslite=True, wan="80.187.10.20")
+        engine.run()
+        net = store.load_state()["net"]
+        self.assertEqual((net["verdict"], net["reason"]), ("unreachable", "router_dslite_tunnel"))
+        self.assertTrue(net["router"]["dslite"])
+        self.mock(dslite=False)
+        engine.run()
+        self.assertEqual(store.load_state()["net"]["verdict"], "reachable")
+
     def test_log_events(self):
         engine.run()
         evs = [e["ev"] for e in log.tail()]
@@ -568,6 +580,169 @@ class CgiTests(unittest.TestCase):
             _, d = self.call({"action": "records_add", "record": rec, "names": names})
             self.assertEqual(d.get("error"), err, names)
         self.assertEqual(len(store.load_config()["records"]), 2)
+
+
+class FritzTests(unittest.TestCase):
+    """FRITZ!Box access against tests/mock_fritz.py."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = mock_fritz.serve()
+        cls.base = "http://127.0.0.1:%d" % cls.srv.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def setUp(self):
+        mock_fritz.reset()
+        for d in (TMP, RT):
+            for f in os.listdir(d):
+                p = os.path.join(d, f)
+                shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
+        paths.init_dirs()
+        store.write_json(paths.DEV, {"fritz_tr064": self.base, "fritz_web": self.base,
+                                     "if_inet6": os.path.join(TMP, "none"), "ipv6_route": os.path.join(TMP, "none")})
+        from advdns import fritzcfg
+        fritzcfg.save("fritz.box", "nasadmin", "fritz-test-pass", "")
+        self.events = []
+
+    def box(self, password="fritz-test-pass"):
+        from advdns import fritz
+        seen = self.events
+
+        def second_factor(methods):
+            seen.append(methods)
+            return lambda: False
+        return fritz.Box("fritz.box", "nasadmin", password, "", store.dev_overrides(), second_factor)
+
+    def test_check_and_lists(self):
+        b = self.box()
+        facts = b.check()
+        self.assertEqual(facts["model"], "FRITZ!Box 6690 Cable")
+        self.assertFalse(facts["upnp_status"])
+        sh = b.sharings()
+        self.assertEqual([(s["name"], s["device"], s["ip_versions"]) for s in sh], [("IPP", "drucker", "ipv6")])
+        self.assertNotIn("_raw", sh[0])
+        devs = {d["name"]: d for d in b.devices()}
+        self.assertEqual(devs["nas-test"]["address"], "192.168.178.20")
+        self.assertTrue(devs["nas-test"]["ipv6"])
+        b.close()
+
+    def test_wrong_password(self):
+        from advdns import fritz
+        with self.assertRaises(fritz.FritzError) as e:
+            self.box("wrong").check()
+        self.assertEqual(e.exception.code, "fritz_auth_failed")
+
+    def test_upnp_status_with_second_factor(self):
+        b = self.box()
+        b.set_upnp_status(True)
+        self.assertTrue(mock_fritz.STATE["upnp"])
+        self.assertEqual(self.events, [[{"m": "button"}, {"m": "dtmf", "code": "*11234"}]])
+
+    def test_second_factor_not_given(self):
+        from advdns import fritz
+        mock_fritz.STATE["tfa_polls"] = 0
+        b = self.box()
+        b.second_factor = lambda methods: (lambda: True)  # cancelled at once
+        with self.assertRaises(fritz.FritzError) as e:
+            b.set_upnp_status(True)
+        self.assertEqual(e.exception.code, "fritz_2fa_not_confirmed")
+        self.assertFalse(mock_fritz.STATE["upnp"])
+
+    def test_sharing_add_switch_remove(self):
+        from advdns import fritz
+        b = self.box()
+        added = b.add_sharing("landevice1", "HTTPS git.example.com", "TCP", 443, 443, "ipv6")
+        self.assertEqual([(s["device"], s["external_port"], s["ip_versions"], s["enabled"]) for s in added],
+                         [("nas-test", "443", "ipv6", True)])
+        self.assertEqual(self.events[-1], [{"m": "button"}, {"m": "dtmf", "code": "*11234"}])
+        with self.assertRaises(fritz.FritzError) as e:
+            b.add_sharing("landevice1", "again", "TCP", 443, 443, "ipv6")
+        self.assertEqual(e.exception.code, "fritz_port_taken")
+        with self.assertRaises(fritz.FritzError) as e:
+            b.add_sharing("landevice1", "x", "TCP", 8443, 443, "ipv6")
+        self.assertEqual(e.exception.code, "fritz_ipv6_ports_differ")
+        sid = added[0]["id"]
+        b.set_sharing_enabled(sid, False)
+        self.assertFalse(next(s for s in b.sharings() if s["id"] == sid)["enabled"])
+        b.remove_sharing(sid)
+        self.assertNotIn(sid, [s["id"] for s in b.sharings()])
+
+    def test_authenticator_code(self):
+        # Only the authenticator app confirms (nobody presses a button): the
+        # first code is wrong, the second right.
+        mock_fritz.STATE.update(googleauth=True, tfa_polls=0)
+        b = self.box()
+        codes = ["000000", "123456"]
+        results = []
+        b.code_source = lambda: codes.pop(0) if codes else None
+        b.code_result = results.append
+        added = b.add_sharing("landevice1", "HTTPS", "TCP", 443, 443, "ipv6")
+        self.assertEqual(len(added), 1)
+        self.assertEqual(results, [False, True])
+        self.assertEqual(self.events[-1][0], {"m": "app"})
+
+    def test_authenticator_through_job(self):
+        from advdns import jobs
+        mock_fritz.STATE.update(googleauth=True, tfa_polls=0)
+        jid = jobs.create("sharing_add", {"device_id": "landevice1", "name": "HTTPS", "protocol": "TCP",
+                                          "external_port": 443, "internal_port": 443, "ip_versions": "ipv6"})
+        import threading
+        t = threading.Thread(target=jobs.run, args=(jid,))
+        t.start()
+        for _ in range(50):
+            if jobs.read(jid)["state"] == "waiting_2fa":
+                break
+            import time as _t
+            _t.sleep(0.1)
+        self.assertEqual(jobs.read(jid)["methods"][0], {"m": "app"})
+        _, d = cgi_call({"action": "fritz_job_code", "id": jid, "code": "12345x"})
+        self.assertEqual(d["error"], "fritz_invalid_code")
+        _, d = cgi_call({"action": "fritz_job_code", "id": jid, "code": "123456"})
+        self.assertTrue(d["ok"], d)
+        t.join(30)
+        j = jobs.read(jid)
+        self.assertEqual(j["state"], "done", j)
+        self.assertFalse(j["code_error"])
+        self.assertFalse(os.path.exists(os.path.join(RT, "jobs", jid + ".code")))
+
+    def test_page_fields_names_only(self):
+        names = self.box().page_fields("netSet")
+        self.assertIn("data.dnsRebind.exceptions", names)
+        self.assertNotIn("secret.example", json.dumps(names))
+
+    def test_cgi_job_and_secrets(self):
+        _, d = cgi_call({"action": "fritz_get"})
+        self.assertTrue(d["configured"])
+        self.assertNotIn("fritz-test-pass", json.dumps(d))
+        _, d = cgi_call({"action": "fritz_check"})
+        self.assertTrue(d["ok"], d)
+        self.assertEqual(len(d["devices"]), 2)
+        _, d = cgi_call({"action": "fritz_job_start", "job": "sharing_add",
+                         "params": {"device_id": "landevice1", "name": "HTTPS", "protocol": "TCP",
+                                    "external_port": 443, "internal_port": 443, "ip_versions": "ipv6"}})
+        self.assertTrue(d["ok"], d)
+        _, j = cgi_call({"action": "fritz_job", "id": d["job"]})
+        self.assertEqual(j["job"]["state"], "done", j)
+        _, d = cgi_call({"action": "fritz_save", "host": "fritz.box", "user": "nasadmin", "password": "wrong",
+                         "fingerprint": ""})
+        self.assertEqual(d["error"], "fritz_auth_failed")
+        # The stored login is unchanged after a failed test.
+        from advdns import fritzcfg
+        self.assertEqual(store.load_secret(fritzcfg.SECRET_ID)["password"], "fritz-test-pass")
+        blob = ""
+        for root, _, files in os.walk(TMP):
+            for n in files:
+                if "secrets" not in root:
+                    with open(os.path.join(root, n), errors="replace") as fh:
+                        blob += fh.read()
+        for root, _, files in os.walk(RT):
+            for n in files:
+                with open(os.path.join(root, n), errors="replace") as fh:
+                    blob += fh.read()
+        self.assertNotIn("fritz-test-pass", blob)
 
 
 if __name__ == "__main__":

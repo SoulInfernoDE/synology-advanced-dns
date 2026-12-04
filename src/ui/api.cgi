@@ -21,7 +21,7 @@ if not os.path.isdir(os.path.join(_target, "lib", "advdns")):
 sys.path.insert(0, os.path.join(_target, "lib"))
 os.environ.setdefault("ADVDNS_TARGET", _target)
 
-from advdns import cli, engine, log, netinfo, paths, store  # noqa: E402
+from advdns import cli, dnsq, engine, fritz, fritzcfg, jobs, log, netinfo, paths, store  # noqa: E402
 from advdns.providers import ProviderError, get_provider  # noqa: E402
 
 AUTH_CGI = os.environ.get("ADVDNS_AUTH_CGI", "/usr/syno/synoman/webman/modules/authenticate.cgi")
@@ -318,7 +318,192 @@ def act_ipv6_choices(p):
     respond({"ok": True, "addresses": netinfo.list_ipv6_choices(addrs)})
 
 
+# --- FRITZ!Box ------------------------------------------------------------------
+
+def _fritz_fail(e):
+    fail(e.code, detail=e.detail)
+
+
+def _nas_ipv4():
+    """The NAS's IPv4 in the home network (source address towards the router)."""
+    gw = dnsq.default_gateway_v4()
+    if not gw:
+        return ""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((gw, 9))
+        return s.getsockname()[0]
+    except OSError:
+        return ""
+    finally:
+        s.close()
+
+
+def act_fritz_get(p):
+    s = fritzcfg.settings()
+    respond({"ok": True, "configured": fritzcfg.configured(), "host": s["host"], "user": s["user"],
+             "fingerprint": s["fingerprint"], "default_host": dnsq.default_gateway_v4() or "fritz.box"})
+
+
+def act_fritz_probe(p):
+    """Certificate fingerprint and user names of the box at `host` (no login)."""
+    try:
+        host = fritz.clean_host(p.get("host"))
+        dev = store.dev_overrides()
+        fp = "" if dev.get("fritz_web") else fritz.probe_certificate(host)
+        web = fritz.Web(fritz.Endpoint(host, fritz.WEB_PORT, fp, dev.get("fritz_web", "")), "", "")
+        try:
+            users = web.users()
+        finally:
+            web.close()
+    except fritz.FritzError as e:
+        _fritz_fail(e)
+    respond({"ok": True, "host": host, "fingerprint": fp, "users": users[:20]})
+
+
+def act_fritz_save(p):
+    """Test the login with the confirmed certificate and store it."""
+    try:
+        host = fritz.clean_host(p.get("host"))
+    except fritz.FritzError as e:
+        _fritz_fail(e)
+    user = (p.get("user") or "").strip()
+    pw = p.get("password") or ""
+    fp = (p.get("fingerprint") or "").strip().upper()
+    if not _single_line(user, 64) or not user:
+        fail("fritz_invalid_user")
+    if pw and not _single_line(pw, 256):
+        fail("fritz_invalid_password")
+    if fp and not re.match(r"^([0-9A-F]{2}:){31}[0-9A-F]{2}$", fp):
+        fail("fritz_invalid_fingerprint")
+    old = fritzcfg.settings()
+    if not pw:
+        if old["host"] != host or old["user"] != user:
+            fail("fritz_password_required")
+        pw = store.load_secret(fritzcfg.SECRET_ID).get("password", "")
+    box = fritz.Box(host, user, pw, fp, store.dev_overrides())
+    try:
+        facts = box.check()
+    except fritz.FritzError as e:
+        _fritz_fail(e)
+    finally:
+        box.close()
+    fritzcfg.save(host, user, pw, fp)
+    log.info("fritz_saved", host=host, user=user)
+    respond({"ok": True, "facts": facts})
+
+
+def act_fritz_forget(p):
+    fritzcfg.forget()
+    log.info("fritz_forgotten")
+    respond({"ok": True})
+
+
+def act_fritz_check(p):
+    """Login test, UPnP status information, sharings and devices."""
+    try:
+        box = fritzcfg.open_box()
+    except fritz.FritzError as e:
+        _fritz_fail(e)
+    try:
+        facts = box.check()
+        sharings = box.sharings()
+        devices = box.devices()
+    except fritz.FritzError as e:
+        _fritz_fail(e)
+    finally:
+        box.close()
+    st = store.load_state()
+    respond({"ok": True, "facts": facts, "sharings": sharings, "devices": devices, "nas_ipv4": _nas_ipv4(),
+             "net": st.get("net", {})})
+
+
+def act_fritz_fields(p):
+    """Diagnosis: the field NAMES (never values) of a page of the web interface."""
+    page = p.get("page") or ""
+    if not re.match(r"^[A-Za-z0-9_]{1,32}$", page):
+        fail("bad_request")
+    try:
+        box = fritzcfg.open_box()
+        try:
+            names = box.page_fields(page)
+        finally:
+            box.close()
+    except fritz.FritzError as e:
+        _fritz_fail(e)
+    respond({"ok": True, "page": page, "fields": names})
+
+
+def act_fritz_job_start(p):
+    action = p.get("job")
+    params = p.get("params") or {}
+    if action not in jobs.ACTIONS or not isinstance(params, dict):
+        fail("bad_request")
+    if not fritzcfg.configured():
+        fail("fritz_not_configured")
+    clean = {k: params[k] for k in ("enabled", "device_id", "name", "protocol", "external_port", "internal_port",
+                                    "ip_versions", "id") if k in params}
+    for v in clean.values():
+        if not isinstance(v, (bool, int)) and not _single_line(str(v), 100):
+            fail("bad_request")
+    jid = jobs.create(action, clean)
+    if os.environ.get("ADVDNS_NO_SPAWN"):  # tests run the job in-process
+        jobs.run(jid)
+    else:
+        try:
+            subprocess.Popen([os.path.join(_target, "bin", "advanced-dns"), "fritz-job", jid],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True, close_fds=True)
+        except OSError:
+            jobs.update(jid, state="failed", error="run_start_failed")
+    respond({"ok": True, "job": jid})
+
+
+def act_fritz_job(p):
+    try:
+        j = jobs.read(p.get("id") or "")
+    except ValueError:
+        j = None
+    if not j:
+        fail("fritz_job_unknown")
+    respond({"ok": True, "job": {k: j.get(k) for k in ("id", "action", "state", "methods", "error", "detail",
+                                                       "result", "code_error", "code_checked")}})
+
+
+def act_fritz_job_code(p):
+    code = str(p.get("code") or "").strip()
+    if not re.match(r"^[0-9]{6}$", code):
+        fail("fritz_invalid_code")
+    try:
+        j = jobs.read(p.get("id") or "")
+        if not j or j.get("state") != "waiting_2fa":
+            fail("fritz_job_unknown")
+        jobs.put_code(p.get("id"), code)
+    except (ValueError, OSError):
+        fail("fritz_job_unknown")
+    respond({"ok": True})
+
+
+def act_fritz_job_cancel(p):
+    try:
+        jobs.cancel(p.get("id") or "")
+    except (ValueError, OSError):
+        fail("fritz_job_unknown")
+    respond({"ok": True})
+
+
 ACTIONS = {
+    "fritz_get": act_fritz_get,
+    "fritz_probe": act_fritz_probe,
+    "fritz_save": act_fritz_save,
+    "fritz_forget": act_fritz_forget,
+    "fritz_check": act_fritz_check,
+    "fritz_fields": act_fritz_fields,
+    "fritz_job_start": act_fritz_job_start,
+    "fritz_job": act_fritz_job,
+    "fritz_job_cancel": act_fritz_job_cancel,
+    "fritz_job_code": act_fritz_job_code,
     "status": act_status,
     "settings_save": act_settings_save,
     "account_save": act_account_save,

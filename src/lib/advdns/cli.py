@@ -155,5 +155,8 @@ def main(argv):
     if cmd == "service":
         service()
         return 0
+    if cmd == "fritz-job":
+        from . import jobs
+        return jobs.run(args[0] if args else "")
     sys.stdout.write(USAGE)
     return 0 if cmd in ("help", "-h", "--help") else 2

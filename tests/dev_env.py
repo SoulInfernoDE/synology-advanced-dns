@@ -25,6 +25,7 @@ ROOT = os.path.dirname(HERE)
 UI = os.path.join(ROOT, "src", "ui")
 VAR = os.path.join(ROOT, ".dev", "var")
 sys.path.insert(0, HERE)
+import mock_fritz  # noqa: E402
 import mock_server  # noqa: E402
 
 NAS6 = "2a02810812345600021132fffe123456"
@@ -117,8 +118,10 @@ def main():
     dev = os.path.join(VAR, "dev.json")
     with open(dev) as f:
         d = json.load(f)
+    fritz_srv = mock_fritz.serve()
+    fb = "http://127.0.0.1:%d" % fritz_srv.server_address[1]
     d.update({"local_resolver": "127.0.0.1:%d" % dns_local, "public_resolver": "127.0.0.1:%d" % dns_public,
-              "dns_control": "control.example.org"})
+              "dns_control": "control.example.org", "fritz_tr064": fb, "fritz_web": fb})
     with open(dev, "w") as f:
         json.dump(d, f)
     rt = os.path.join(ROOT, ".dev", "rt")
@@ -126,8 +129,8 @@ def main():
     os.environ.update({"ADVDNS_VAR": VAR, "ADVDNS_PKG": "AdvancedDNS", "ADVDNS_RUNTIME": rt,
                        "ADVDNS_AUTH_CGI": os.path.join(HERE, "fake_authenticate.cgi"),
                        "ADVDNS_GROUP_FILE": os.path.join(VAR, "group")})
-    print("UI on http://127.0.0.1:%d  mock on http://127.0.0.1:%d/_mock  (API key: pub.devkey)"
-          % (port, mock_port), flush=True)
+    print("UI on http://127.0.0.1:%d  mock on http://127.0.0.1:%d/_mock  (API key: pub.devkey; FRITZ!Box: "
+          "nasadmin / fritz-test-pass at %s, confirmations come after 2 polls)" % (port, mock_port, fb), flush=True)
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 

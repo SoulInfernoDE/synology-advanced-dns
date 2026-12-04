@@ -498,3 +498,28 @@ textarea { resize: vertical; }
 .host-row input[type="checkbox"] {
   margin-top: 3px;
 }
+
+/* Progress and confirmation of FRITZ!Box changes stay in view. */
+.job-banner {
+  position: sticky;
+  top: 8px;
+  z-index: 5;
+}
+.job-banner:empty {
+  display: none;
+}
+.job-banner .notice {
+  box-shadow: var(--shadow);
+}
+
+.code-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0;
+}
+.code-row .code-input {
+  width: 9em;
+  font-family: var(--mono, monospace);
+  letter-spacing: 0.2em;
+}

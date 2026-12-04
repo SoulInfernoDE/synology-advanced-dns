@@ -79,6 +79,33 @@ detects this and leaves the A record out, or removes it.
 On a FRITZ!Box the WAN address is only reported when *Home Network ›
 Network › Network Settings › Transmit status information over UPnP* is on.
 
+## FRITZ!Box (optional)
+
+Without a login, Advanced DNS already asks a FRITZ!Box over UPnP whether it
+uses a DS-Lite tunnel (`X_AVM_DE_GetDsliteStatus`) – the clearest sign that
+the IPv4 cannot be reached.
+
+With a login (tab *FRITZ!Box*; a FRITZ!Box user with the right "FRITZ!Box
+settings") it can also:
+
+- show the type of the internet connection (DS-Lite, carrier-grade NAT,
+  dual stack), the UPnP status information and whether the router hides
+  published names (DNS rebind protection),
+- switch on the UPnP status information (TR-064),
+- list, add, switch and remove port sharings for IPv4 and IPv6, for the NAS
+  (for example HTTPS on port 443 to the DSM reverse proxy) or another device
+  (web interface, the same fields the FRITZ!Box page sends).
+
+The box's own certificate is pinned when the login is saved; the password is
+never sent (HTTP digest for TR-064, PBKDF2 challenge for the web interface)
+and is stored like the DNS keys. Changes the FRITZ!Box wants confirmed show
+the instructions: enter the code from the authenticator app (if one is set up
+on the box), press a button on the box or dial a code. They run as a
+background job and wait up to two minutes; a wrong code can be corrected.
+TR-064 (only used for the UPnP switch) offers button and telephone only. Setting DNS rebind exceptions is
+not automated yet; a diagnosis button shows the field names of the network
+settings page (no values) so it can be added safely.
+
 ## IONOS
 
 Advanced DNS uses the official IONOS DNS API
@@ -143,7 +170,7 @@ tools/render-icons.sh         # PNG icons from assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 37 tests, mock IONOS API and DNS, no network
+python3 -m unittest discover -s tests -v   # 47 tests, mock IONOS API and DNS, no network
 python3 tests/check_i18n.py                # translation catalogs
 python3 tests/dev_env.py 8098              # UI with mock data on http://127.0.0.1:8098
 ```

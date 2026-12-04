@@ -103,7 +103,7 @@ def probe_network(cfg, st, dev):
         "checked": int(time.time()), "verdict": verdict, "reason": reason,
         "ipv4": v4.get("addr"), "ipv4_answers": v4.get("answers"),
         "ipv6_outside": v6.get("addr"), "ipv6_answers": v6.get("answers"),
-        "router": {k: router.get(k) for k in ("ok", "wan", "status", "error") if k in router},
+        "router": {k: router.get(k) for k in ("ok", "wan", "status", "error", "dslite") if k in router},
         "ipv6_local": netinfo.list_ipv6_choices(addrs),
     })
     st["net"] = net

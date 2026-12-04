@@ -15,6 +15,9 @@ en = json.loads((UI / "i18n" / "en.json").read_text(encoding="utf-8"))
 used = set(re.findall(r'\bt(?:Or)?\("([a-z0-9_.]+)"', js))
 used = {k for k in used if not k.endswith((".", "_"))}
 # Keys built at runtime.
+used |= {"fritz.tfa_" + m for m in ("button", "dtmf", "app", "box", "other")}
+used |= {"fritz.job_" + a for a in ("upnp_status", "sharing_add", "sharing_enable", "sharing_remove")}
+used |= {"fritz.versions_" + v for v in ("ipv4", "ipv6", "ipv4_ipv6")}
 used |= {"tab." + x for x in re.search(r"const TABS = \[([^\]]*)\]", js).group(1).replace('"', "").replace(" ", "").split(",")}
 used |= {"help.%s.%s" % (x, y) for x in re.search(r"const FAQ = \[([^\]]*)\]", js).group(1).replace('"', "").replace(" ", "").split(",") for y in "qa"}
 used |= {"verdict." + v for v in ("reachable", "unreachable", "unknown")}
@@ -22,7 +25,8 @@ used |= {"log.lvl_" + v for v in ("info", "warn", "error")}
 used |= {"records.unreach_%s_short" % v for v in ("delete", "keep")}
 
 backend = "".join(p.read_text(encoding="utf-8") for p in list(LIB.rglob("*.py")) + [UI / "api.cgi"])
-codes = set(re.findall(r'(?:ConfigError|ProviderError|fail|deny)\("([a-z_0-9]+)"', backend))
+codes = set(re.findall(r'(?:ConfigError|ProviderError|FritzError|fail|deny)\("([a-z_0-9]+)"', backend))
+codes |= set(re.findall(r'error="(fritz_[a-z_0-9]+)"', backend))
 codes |= set(re.findall(r'"error":\s*"([a-z_0-9]+)"', backend))
 codes |= {"network", "bad_response"}
 used |= {"err." + c for c in codes}

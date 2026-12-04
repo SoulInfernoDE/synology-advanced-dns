@@ -130,7 +130,10 @@ def load_config():
             rec.update(r)
             records.append(rec)
     accounts = [a for a in cfg.get("accounts") or [] if isinstance(a, dict) and valid_id(a.get("id"))]
-    return {"version": 1, "settings": settings, "accounts": accounts, "records": records}
+    out = {"version": 1, "settings": settings, "accounts": accounts, "records": records}
+    if isinstance(cfg.get("fritz"), dict):
+        out["fritz"] = cfg["fritz"]
+    return out
 
 
 def save_config(cfg):

@@ -40,6 +40,7 @@ STATE = {
     "fail": {},
     "calls": [],
     "rebind": False,
+    "dslite": None,
 }
 
 
@@ -105,6 +106,14 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, STATE["echo6"] or "", "text/plain")
             if u.path == "/igd/desc.xml":
                 return self._send(200, DESC, "text/xml")
+            if u.path == "/igd/common":
+                act = self.headers.get("SOAPAction", "").strip('"').split("#")[-1]
+                if act != "X_AVM_DE_GetDsliteStatus" or STATE.get("dslite") is None:
+                    return self._send(500, "")
+                return self._send(200, '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">'
+                                       '<s:Body><u:%sResponse xmlns:u="urn:x"><NewX_AVM_DE_DsliteStatus>%s'
+                                       '</NewX_AVM_DE_DsliteStatus></u:%sResponse></s:Body></s:Envelope>'
+                                  % (act, "1" if STATE["dslite"] else "0", act), "text/xml")
             if u.path == "/igd/control":
                 act = self.headers.get("SOAPAction", "").strip('"').split("#")[-1]
                 if act == "GetExternalIPAddress":
