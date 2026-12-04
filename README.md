@@ -40,13 +40,17 @@ detects this and leaves the A record out, or removes it.
   for a rejected key) and DSM notifications on errors and removals.
 - **Status and log in DSM**: overview of the connection and every record,
   readable event log, "Update now".
-- **Several names per account**, several accounts.
+- **Several names per account**, several accounts; a new record form takes
+  several names at once (one per line) with shared settings.
+- **Anonymized view**: the eye button next to the page title masks addresses
+  and names everywhere (overview, records, zones, log), e.g. for screenshots.
 - **Safe key storage**: the API key is stored readable only by the package,
   never shown again, never logged and never passed on a command line.
 - **Provider interface**: providers are small modules
   (`src/lib/advdns/providers/`). Version 0.1 ships IONOS; Cloudflare, Hetzner,
   deSEC, INWX, DuckDNS and generic DynDNS2/RFC 2136 are planned.
-- English and German user interface, light and dark appearance.
+- English and German user interface; the appearance follows the operating
+  system (light or dark) unless set otherwise.
 
 ## How the IPv4 decision works
 
@@ -131,7 +135,7 @@ tools/render-icons.sh         # PNG icons from assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 31 tests, mock IONOS API and DNS, no network
+python3 -m unittest discover -s tests -v   # 33 tests, mock IONOS API and DNS, no network
 python3 tests/check_i18n.py                # translation catalogs
 python3 tests/dev_env.py 8098              # UI with mock data on http://127.0.0.1:8098
 ```

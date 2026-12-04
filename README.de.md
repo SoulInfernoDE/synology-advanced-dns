@@ -45,14 +45,20 @@ den A-Eintrag weg oder entfernt ihn.
   bei Fehlern und Entfernungen.
 - **Status und Protokoll in DSM**: Übersicht über Verbindung und jeden
   Eintrag, verständliches Ereignisprotokoll, „Jetzt aktualisieren“.
-- **Mehrere Namen pro Konto**, mehrere Konten.
+- **Mehrere Namen pro Konto**, mehrere Konten; beim Anlegen lassen sich
+  mehrere Namen auf einmal eintragen (einer pro Zeile), mit gemeinsamen
+  Einstellungen.
+- **Anonymisierte Ansicht**: Das Augen-Symbol neben dem Seitentitel maskiert
+  Adressen und Namen überall (Übersicht, Einträge, Zonen, Protokoll), etwa für
+  Bildschirmfotos.
 - **Sichere Schlüsselablage**: Der API-Schlüssel ist nur für das Paket lesbar,
   wird nie wieder angezeigt, nie protokolliert und nie auf einer
   Kommandozeile übergeben.
 - **Anbieter-Schnittstelle**: Anbieter sind kleine Module
   (`src/lib/advdns/providers/`). Version 0.1 bringt IONOS mit; Cloudflare,
   Hetzner, deSEC, INWX, DuckDNS und generisches DynDNS2/RFC 2136 sind geplant.
-- Oberfläche auf Englisch und Deutsch, helles und dunkles Erscheinungsbild.
+- Oberfläche auf Englisch und Deutsch; das Erscheinungsbild folgt dem
+  Betriebssystem (hell oder dunkel), sofern nicht anders eingestellt.
 
 ## So fällt die IPv4-Entscheidung
 
@@ -143,7 +149,7 @@ tools/render-icons.sh         # PNG-Icons aus assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 31 Tests, IONOS-API und DNS als Mock, ohne Netz
+python3 -m unittest discover -s tests -v   # 33 Tests, IONOS-API und DNS als Mock, ohne Netz
 python3 tests/check_i18n.py                # Übersetzungskataloge
 python3 tests/dev_env.py 8098              # Oberfläche mit Mock-Daten auf http://127.0.0.1:8098
 ```

@@ -111,6 +111,9 @@
   "records.saved": "Gespeichert. Der Eintrag wird aktualisiert.",
   "records.remove_confirm": "{name} aus Advanced DNS entfernen? Die DNS-Einträge beim Anbieter bleiben bestehen.",
   "records.removed": "Entfernt.",
+  "records.names": "Namen",
+  "records.names_help": "Ein oder mehrere vollständige Hostnamen, einer pro Zeile (z. B. nas.example.com und git.example.com). Jeder wird ein eigener Eintrag mit den Einstellungen unten; die Zonen müssen im DNS-Konto liegen.",
+  "records.saved_n": "{n} Einträge gespeichert. Sie werden aktualisiert.",
 
   "accounts.add": "DNS-Konto hinzufügen",
   "accounts.edit_title": "{name} bearbeiten",
@@ -269,5 +272,9 @@
   "help.uninstall.q": "Was passiert beim Deinstallieren von Advanced DNS?",
   "help.uninstall.a": "Die Einträge bei Ihrem DNS-Anbieter bleiben, wie sie sind. Wählen Sie im Deinstallationsdialog, die Daten zu löschen, werden Konfiguration und gespeicherte API-Schlüssel von der NAS entfernt.",
   "help.rebind.q": "Geräte zu Hause finden den Namen nicht, von außen klappt es?",
-  "help.rebind.a": "Viele Router blockieren DNS-Antworten, die ins Heimnetz zeigen (DNS-Rebind-Schutz). Die eigene globale IPv6-Adresse der NAS zählt als Heimnetz, also beantwortet der Router den Namen ohne Adresse, während das Internet ihn richtig sieht. Advanced DNS erkennt das und zeigt eine Warnung. FRITZ!Box: Heimnetz › Netzwerk › Netzwerkeinstellungen › DNS-Rebind-Schutz, den Namen als Ausnahme eintragen. dnsmasq: rebind-domain-ok=/Name/; Unbound: private-domain: \"Name\"."
+  "help.rebind.a": "Viele Router blockieren DNS-Antworten, die ins Heimnetz zeigen (DNS-Rebind-Schutz). Die eigene globale IPv6-Adresse der NAS zählt als Heimnetz, also beantwortet der Router den Namen ohne Adresse, während das Internet ihn richtig sieht. Advanced DNS erkennt das und zeigt eine Warnung. FRITZ!Box: Heimnetz › Netzwerk › Netzwerkeinstellungen › DNS-Rebind-Schutz, den Namen als Ausnahme eintragen. dnsmasq: rebind-domain-ok=/Name/; Unbound: private-domain: \"Name\".",
+
+  "anon.on": "Anonymisierte Ansicht: Adressen und Namen ausblenden",
+  "anon.off": "Adressen und Namen wieder anzeigen",
+  "anon.badge": "anonymisiert"
 }

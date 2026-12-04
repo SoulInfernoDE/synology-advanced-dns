@@ -111,6 +111,9 @@
   "records.saved": "Saved. The record is being updated.",
   "records.remove_confirm": "Remove {name} from Advanced DNS? The DNS records themselves stay at the provider.",
   "records.removed": "Removed.",
+  "records.names": "Names",
+  "records.names_help": "One or more full host names, one per line (e.g. nas.example.com and git.example.com). Each becomes its own record with the settings below; the zones must be in the DNS account.",
+  "records.saved_n": "{n} records saved. They are being updated.",
 
   "accounts.add": "Add DNS account",
   "accounts.edit_title": "Edit {name}",
@@ -269,5 +272,9 @@
   "help.uninstall.q": "What happens when I uninstall Advanced DNS?",
   "help.uninstall.a": "The records at your DNS provider stay as they are. If you choose to delete the data in the uninstall dialog, the configuration and the stored API keys are removed from the NAS.",
   "help.rebind.q": "Devices at home cannot find the name, but it works from outside?",
-  "help.rebind.a": "Many routers block DNS answers that point into the home network (DNS rebind protection). The NAS's own global IPv6 address counts as home network, so the router answers the name without an address while the internet sees it correctly. Advanced DNS detects this and shows a warning. FRITZ!Box: Home Network › Network › Network Settings › DNS Rebind Protection, enter the name as an exception. dnsmasq: rebind-domain-ok=/name/; Unbound: private-domain: \"name\"."
+  "help.rebind.a": "Many routers block DNS answers that point into the home network (DNS rebind protection). The NAS's own global IPv6 address counts as home network, so the router answers the name without an address while the internet sees it correctly. Advanced DNS detects this and shows a warning. FRITZ!Box: Home Network › Network › Network Settings › DNS Rebind Protection, enter the name as an exception. dnsmasq: rebind-domain-ok=/name/; Unbound: private-domain: \"name\".",
+
+  "anon.on": "Anonymized view: hide addresses and names",
+  "anon.off": "Show addresses and names again",
+  "anon.badge": "anonymized"
 }

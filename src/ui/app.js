@@ -201,10 +201,96 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Anonymized view: hides addresses and names, e.g. for screenshots. Only
+  // the display changes; forms always show the real values.
+  // ---------------------------------------------------------------------------
+
+  const ANON_KEY = "advdns.anon";
+  const DOT = "\u2022\u2022\u2022";
+
+  function anonOn() {
+    try { return localStorage.getItem(ANON_KEY) === "1"; } catch (e) { return false; }
+  }
+
+  function anonName(name) {
+    const labels = String(name).split(".");
+    return labels.map((l, i) => (i === labels.length - 1 && labels.length > 1) ? l : (l.charAt(0) + DOT)).join(".");
+  }
+
+  function anonV4(a) {
+    return a.split(".")[0] + "." + [DOT, DOT, DOT].join(".");
+  }
+
+  function anonV6(a) {
+    return a.split(":")[0] + ":" + DOT + ":" + DOT + "::" + DOT;
+  }
+
+  // Names the view knows about (records and zones), longest first.
+  function knownNames() {
+    const names = new Set();
+    for (const r of (S.data && S.data.records) || []) names.add(r.name);
+    for (const z of S.zones || []) names.add(z);
+    return [...names].sort((a, b) => b.length - a.length);
+  }
+
+  // anon(text): text with IPv4/IPv6 addresses and known names masked.
+  function anon(text) {
+    if (!S.anon || text === null || text === undefined) return text;
+    let out = String(text);
+    for (const n of knownNames()) out = out.split(n).join(anonName(n));
+    out = out.replace(/(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])/g,
+      (m) => ((m.match(/:/g) || []).length >= 3 || m.includes("::")) ? anonV6(m) : m);
+    out = out.replace(/(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])/g, anonV4);
+    return out;
+  }
+
+  function eyeIcon(hidden) {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "20");
+    svg.setAttribute("height", "20");
+    svg.setAttribute("aria-hidden", "true");
+    const parts = hidden
+      ? ["M3 3l18 18", "M10.6 6.2A9.8 9.8 0 0 1 12 6c5 0 9 4.5 10 6-0.5 0.8-1.6 2.2-3.1 3.5",
+        "M6.4 7.6C4.4 8.9 2.8 10.8 2 12c1 1.5 5 6 10 6 1.6 0 3.1-0.5 4.4-1.2", "M9.9 9.9a3 3 0 0 0 4.2 4.2"]
+      : ["M2 12c1-1.5 5-6 10-6s9 4.5 10 6c-1 1.5-5 6-10 6S3 13.5 2 12z"];
+    for (const d of parts) {
+      const p = document.createElementNS(NS, "path");
+      p.setAttribute("d", d);
+      svg.append(p);
+    }
+    if (!hidden) {
+      const c = document.createElementNS(NS, "circle");
+      c.setAttribute("cx", "12");
+      c.setAttribute("cy", "12");
+      c.setAttribute("r", "3");
+      svg.append(c);
+    }
+    return svg;
+  }
+
+  // Heading with the eye button that switches the anonymized view.
+  function headTitle(text) {
+    const label = S.anon ? t("anon.off") : t("anon.on");
+    return el("div", { class: "title-row" }, el("h1", null, text),
+      el("button", {
+        type: "button", class: "icon-btn" + (S.anon ? " active" : ""), title: label, "aria-label": label,
+        "aria-pressed": S.anon ? "true" : "false",
+        onclick: () => {
+          S.anon = !S.anon;
+          try { localStorage.setItem(ANON_KEY, S.anon ? "1" : "0"); } catch (e) { /* ignore */ }
+          show(S.tab, true);
+        }
+      }, eyeIcon(S.anon)),
+      S.anon ? pill("warn", t("anon.badge")) : null);
+  }
+
+  // ---------------------------------------------------------------------------
   // App state and navigation
   // ---------------------------------------------------------------------------
 
-  const S = { data: null, tab: "overview" };
+  const S = { data: null, tab: "overview", anon: anonOn(), zones: [] };
   const TABS = ["overview", "records", "accounts", "settings", "log", "help"];
 
   async function reload() {
@@ -261,9 +347,9 @@
       (s.published || (s.current && s.current.length ? s.current.join(", ") : null));
     return el("div", null,
       pill(kind, tOr("st." + status, status)),
-      value ? el("div", { class: "mono" }, value) : null,
+      value ? el("div", { class: "mono" }, anon(value)) : null,
       s.status === "error" ? el("div", { class: "warn-text" }, errText(s.error)) : null,
-      s.rebind ? el("div", { class: "warn-text" }, t("overview.rebind", { resolver: (s.dns || {}).resolver || "" })) : null,
+      s.rebind ? el("div", { class: "warn-text" }, anon(t("overview.rebind", { resolver: (s.dns || {}).resolver || "" }))) : null,
       s.next_try ? el("div", { class: "muted" }, t("overview.retry_at", { time: fmtDate(s.next_try) })) : null);
   }
 
@@ -275,7 +361,7 @@
     const out = [];
 
     const runBtn = button(t("overview.update_now"), { kind: "primary", onclick: () => runNow(runBtn) });
-    out.push(el("div", { class: "page-head" }, el("h1", null, t("overview.title")), el("div", { class: "actions" }, runBtn)));
+    out.push(el("div", { class: "page-head" }, headTitle(t("overview.title")), el("div", { class: "actions" }, runBtn)));
 
     if (!d.service) out.push(notice("warn", t("overview.service_off")));
     if (!d.accounts.length) {
@@ -294,11 +380,11 @@
     out.push(el("section", { class: "panel" },
       el("h2", null, t("overview.connection")),
       el("dl", { class: "facts" },
-        el("dt", null, t("overview.ipv6_local")), el("dd", { class: "mono" }, local || t("overview.none")),
-        el("dt", null, t("overview.ipv6_outside")), el("dd", { class: "mono" }, net.ipv6_outside || t("overview.none")),
-        el("dt", null, t("overview.ipv4_outside")), el("dd", { class: "mono" }, net.ipv4 || t("overview.none")),
+        el("dt", null, t("overview.ipv6_local")), el("dd", { class: "mono" }, anon(local) || t("overview.none")),
+        el("dt", null, t("overview.ipv6_outside")), el("dd", { class: "mono" }, anon(net.ipv6_outside) || t("overview.none")),
+        el("dt", null, t("overview.ipv4_outside")), el("dd", { class: "mono" }, anon(net.ipv4) || t("overview.none")),
         el("dt", null, t("overview.router_wan")), el("dd", { class: "mono" },
-          router.ok ? (router.wan || t("overview.router_no_ipv4")) : router.error ? tOr("err." + router.error, router.error) : "–"),
+          router.ok ? (anon(router.wan) || t("overview.router_no_ipv4")) : router.error ? tOr("err." + router.error, router.error) : "–"),
         el("dt", null, t("overview.ipv4_verdict")), el("dd", null,
           net.checked ? [pill(vKind, t("verdict." + verdict)), " ", tOr("reason." + net.reason, net.reason || "")] : "–")),
       verdict === "unknown" && net.reason === "no_router_info" ? notice("info", t("overview.hint_no_router")) : null));
@@ -315,7 +401,7 @@
             const rs = st2[r.id] || {};
             const checked = Math.max((rs.AAAA || {}).checked || 0, (rs.A || {}).checked || 0);
             return el("tr", null,
-              el("td", null, el("strong", null, r.name), r.enabled ? null : el("div", null, pill("", t("records.disabled")))),
+              el("td", null, el("strong", null, anon(r.name)), r.enabled ? null : el("div", null, pill("", t("records.disabled")))),
               el("td", null, typeCell(r, "AAAA", rs)),
               el("td", null, typeCell(r, "A", rs)),
               el("td", { class: "muted" }, fmtAgo(checked, d.now)));
@@ -349,7 +435,7 @@
 
   function viewRecords() {
     const d = S.data;
-    const out = [el("div", { class: "page-head" }, el("h1", null, t("tab.records")),
+    const out = [el("div", { class: "page-head" }, headTitle(t("tab.records")),
       el("div", { class: "actions" }, button(t("records.add"), {
         kind: "primary", disabled: !d.accounts.length, onclick: () => editRecord(null)
       })))];
@@ -362,7 +448,7 @@
       el("thead", null, el("tr", null, el("th", null, t("records.name")), el("th", null, t("records.account")),
         el("th", null, "AAAA"), el("th", null, "A"), el("th", null, "TTL"), el("th", null, ""))),
       el("tbody", null, d.records.map((r) => el("tr", null,
-        el("td", null, el("strong", null, r.name), r.enabled ? null : el("div", null, pill("", t("records.disabled")))),
+        el("td", null, el("strong", null, anon(r.name)), r.enabled ? null : el("div", null, pill("", t("records.disabled")))),
         el("td", null, accountName(r.account)),
         el("td", null, r.aaaa ? (r.ipv6_source === "iface" ? t("records.v6_iface_short", { iface: r.ipv6_iface }) : t("records.v6_auto_short")) +
           (r.ipv6_iid ? " + " + r.ipv6_iid : "") : t("records.off")),
@@ -383,7 +469,10 @@
     const ifaces = [...new Set(addrs.map((a) => a.iface))];
     if (r.ipv6_iface && !ifaces.includes(r.ipv6_iface)) ifaces.push(r.ipv6_iface);
 
-    const name = input({ value: r.name, placeholder: "nas.example.com", maxlength: "253" });
+    // A new record accepts several names at once (one per line); they share
+    // all settings and become separate records.
+    const name = rec ? input({ value: r.name, placeholder: "nas.example.com", maxlength: "253" })
+      : el("textarea", { rows: "3", spellcheck: "false", placeholder: "nas.example.com\ngit.example.com" });
     const account = select(d.accounts.map((a) => [a.id, a.name]), r.account);
     const enabled = check(t("records.enabled"), r.enabled);
     const aaaa = check(t("records.aaaa"), r.aaaa);
@@ -402,20 +491,26 @@
       kind: "primary", onclick: async () => {
         save.disabled = true;
         const src = source.value;
-        const res = await api("record_save", {
-          record: {
-            id: rec ? rec.id : "", name: name.value.trim(), account: account.value, enabled: enabled.box.checked,
-            aaaa: aaaa.box.checked, ipv6_source: src === "auto" ? "auto" : "iface",
-            ipv6_iface: src === "auto" ? "" : src.slice(6), ipv6_iid: iid.value.trim(),
-            a: aMode.value, a_unreachable: unreach.value, ttl: parseInt(ttl.value, 10)
-          }
-        });
+        const record = {
+          id: rec ? rec.id : "", account: account.value, enabled: enabled.box.checked,
+          aaaa: aaaa.box.checked, ipv6_source: src === "auto" ? "auto" : "iface",
+          ipv6_iface: src === "auto" ? "" : src.slice(6), ipv6_iid: iid.value.trim(),
+          a: aMode.value, a_unreachable: unreach.value, ttl: parseInt(ttl.value, 10)
+        };
+        let res;
+        if (rec) {
+          record.name = name.value.trim();
+          res = await api("record_save", { record: record });
+        } else {
+          const names = name.value.split(/[\s,;]+/).map((x) => x.trim()).filter((x) => x);
+          res = await api("records_add", { record: record, names: names });
+        }
         save.disabled = false;
         if (!res.ok) {
-          fill(msg, notice("error", errText(res.error)));
+          fill(msg, notice("error", errText(res.error) + (res.name ? " (" + res.name + ")" : "")));
           return;
         }
-        toast(t("records.saved"));
+        toast(rec || (res.records || []).length < 2 ? t("records.saved") : t("records.saved_n", { n: res.records.length }));
         show("overview");
       }
     });
@@ -423,7 +518,7 @@
     fill(document.getElementById("view"),
       el("div", { class: "page-head" }, el("h1", null, rec ? t("records.edit_title", { name: rec.name }) : t("records.add"))),
       el("section", { class: "panel" }, el("div", { class: "form" },
-        field(t("records.name"), name, t("records.name_help")),
+        field(rec ? t("records.name") : t("records.names"), name, rec ? t("records.name_help") : t("records.names_help")),
         field(t("records.account"), account),
         enabled.node,
         el("h3", null, "AAAA (IPv6)"),
@@ -455,15 +550,20 @@
   // Accounts
   // ---------------------------------------------------------------------------
 
+  function anonName2(z) {
+    return S.anon ? anonName(z) : z;
+  }
+
   function zonesNotice(zones) {
     if (!zones) return null;
+    S.zones = zones;
     return notice("ok", t("accounts.key_ok", { n: zones.length }), " ",
-      el("span", { class: "mono" }, zones.join(", ")));
+      el("span", { class: "mono" }, zones.map(anonName2).join(", ")));
   }
 
   function viewAccounts() {
     const d = S.data;
-    const out = [el("div", { class: "page-head" }, el("h1", null, t("tab.accounts")),
+    const out = [el("div", { class: "page-head" }, headTitle(t("tab.accounts")),
       el("div", { class: "actions" }, button(t("accounts.add"), { kind: "primary", onclick: () => editAccount(null) })))];
     if (!d.accounts.length) {
       out.push(el("div", { class: "empty" }, el("p", null, t("accounts.empty"))));
@@ -586,7 +686,7 @@
       show("settings", true);
     });
     const theme = select([["auto", t("settings.theme_auto")], ["light", t("settings.theme_light")], ["dark", t("settings.theme_dark")]],
-      window.advdnsTheme ? window.advdnsTheme.get() : "light");
+      window.advdnsTheme ? window.advdnsTheme.get() : "auto");
     theme.addEventListener("change", () => window.advdnsTheme && window.advdnsTheme.set(theme.value));
 
     return [
@@ -628,7 +728,7 @@
     if (a.change) a.change = tOr("change." + a.change, a.change);
     for (const k of ["wan", "ipv4", "old"]) if (a[k] === "") a[k] = t("overview.none");
     const base = tOr("ev." + e.ev, e.ev, a).replace(/\{\w+\}/g, "–");
-    return base + (a.detail ? " — " + a.detail : "");
+    return anon(base + (a.detail ? " — " + a.detail : ""));
   }
 
   async function viewLogAsync(view) {
@@ -639,7 +739,7 @@
     }
     const rows = r.events.slice().reverse();
     fill(view,
-      el("div", { class: "page-head" }, el("h1", null, t("tab.log")),
+      el("div", { class: "page-head" }, headTitle(t("tab.log")),
         el("div", { class: "actions" }, button(t("log.refresh"), { onclick: () => show("log", true) }))),
       rows.length ? el("div", { class: "table-wrap" }, el("table", { class: "table" },
         el("thead", null, el("tr", null, el("th", null, t("log.time")), el("th", null, t("log.level")), el("th", null, t("log.event")))),

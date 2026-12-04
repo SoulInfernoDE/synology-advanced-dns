@@ -1,6 +1,6 @@
 """Command line interface and the resident update service.
 
-  advanced-dns run [--force] [--only ID]  one update run now
+  advanced-dns run [--force] [--only ID[,ID...]]  one update run now
   advanced-dns status                     configuration and state (JSON, no secrets)
   advanced-dns log [N]                    last N log events
   advanced-dns service                    the service loop DSM starts
@@ -135,7 +135,7 @@ def main(argv):
         only = None
         if "--only" in args:
             i = args.index("--only")
-            only = set(args[i + 1:i + 2])
+            only = {x for x in ",".join(args[i + 1:i + 2]).split(",") if x}
         try:
             res = engine.run(force="--force" in args, only=only)
         except engine.Busy:

@@ -101,6 +101,8 @@ def is_admin(user):
 
 def spawn_run(only=None):
     """Start an update run in the background (the CGI returns at once)."""
+    if os.environ.get("ADVDNS_NO_SPAWN"):  # tests
+        return True
     args = [os.path.join(_target, "bin", "advanced-dns"), "run", "--force"]
     if only:
         args += ["--only", only]
@@ -232,6 +234,38 @@ def act_record_save(p):
     respond({"ok": True, "record": rec})
 
 
+def act_records_add(p):
+    """Add several names at once with the same settings. All names are
+    checked first; nothing is saved when one of them is invalid."""
+    cfg = store.load_config()
+    data = p.get("record") or {}
+    names = p.get("names") or []
+    if not isinstance(names, list) or not names or len(names) > 100:
+        fail("invalid_name")
+    existing = {r["name"] for r in cfg["records"]}
+    new, seen = [], set()
+    for n in names:
+        try:
+            rec = store.validate_record(dict(data, name=n), cfg)
+        except store.ConfigError as e:
+            fail(e.args[0], name=str(n)[:253])
+        if rec["name"] in existing or rec["name"] in seen:
+            fail("duplicate_name", name=rec["name"])
+        seen.add(rec["name"])
+        rec["id"] = store.new_id()
+        new.append(rec)
+    if len(cfg["records"]) + len(new) > 100:
+        fail("too_many_records")
+    cfg["records"].extend(new)
+    with engine.RunLock(30):
+        store.save_config(cfg)
+    for rec in new:
+        log.info("record_saved", name=rec["name"])
+    if any(r["enabled"] for r in new):
+        spawn_run(",".join(r["id"] for r in new if r["enabled"]))
+    respond({"ok": True, "records": new})
+
+
 def act_record_delete(p):
     cfg = store.load_config()
     rec = next((r for r in cfg["records"] if r["id"] == p.get("id")), None)
@@ -272,6 +306,7 @@ ACTIONS = {
     "account_test": act_account_test,
     "account_delete": act_account_delete,
     "record_save": act_record_save,
+    "records_add": act_records_add,
     "record_delete": act_record_delete,
     "run_now": act_run_now,
     "log": act_log,

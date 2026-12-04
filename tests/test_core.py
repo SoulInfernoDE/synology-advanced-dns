@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -407,6 +408,61 @@ class EngineTests(unittest.TestCase):
         evs = [e["ev"] for e in log.tail()]
         self.assertIn("record_set", evs)
         self.assertIn("ipv4_verdict", evs)
+
+
+class CgiTests(unittest.TestCase):
+    """api.cgi run like DSM runs it, with tests/fake_authenticate.cgi."""
+
+    def setUp(self):
+        for f in os.listdir(TMP):
+            p = os.path.join(TMP, f)
+            shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
+        paths.init_dirs()
+        with open(os.path.join(TMP, "group"), "w") as f:
+            f.write("administrators:x:101:admin\n")
+        store.write_json(paths.DEV, {"if_inet6": os.path.join(TMP, "none"), "ipv6_route": os.path.join(TMP, "none")})
+        cfg = store.load_config()
+        cfg["accounts"] = [{"id": "acc000000001", "provider": "ionos", "name": "IONOS"}]
+        store.save_config(cfg)
+        store.save_secret("acc000000001", {"api_key": "pub.cgisecretvalue"})
+
+    def call(self, body, user="admin", csrf="1", method="POST"):
+        data = json.dumps(body).encode()
+        env = {"PATH": os.environ.get("PATH", ""), "ADVDNS_VAR": TMP, "ADVDNS_PKG": "AdvancedDNS-test",
+               "ADVDNS_AUTH_CGI": os.path.join(HERE, "fake_authenticate.cgi"),
+               "ADVDNS_GROUP_FILE": os.path.join(TMP, "group"), "REQUEST_METHOD": method,
+               "CONTENT_LENGTH": str(len(data)), "HTTP_X_ADVDNS": csrf, "HTTP_X_SYNO_TOKEN": "t",
+               "HTTP_X_FAKE_USER": user, "ADVDNS_NO_SPAWN": "1"}
+        out = subprocess.run([sys.executable, "-IB", os.path.join(ROOT, "src", "ui", "api.cgi")], input=data,
+                             env=env, capture_output=True).stdout.decode()
+        head, _, payload = out.partition("\r\n\r\n")
+        return head, json.loads(payload)
+
+    def test_guards(self):
+        self.assertIn("403", self.call({"action": "status"}, csrf="")[0])
+        self.assertEqual(self.call({"action": "status"}, user="")[1]["error"], "not_logged_in")
+        self.assertEqual(self.call({"action": "status"}, user="guest")[1]["error"], "not_admin")
+        self.assertEqual(self.call({"action": "status"}, method="GET")[1]["error"], "method_not_allowed")
+        head, d = self.call({"action": "status"})
+        self.assertTrue(d["ok"])
+        self.assertNotIn("cgisecretvalue", json.dumps(d))
+
+    def test_records_add_several(self):
+        rec = {"account": "acc000000001", "aaaa": True, "a": "auto", "a_unreachable": "keep", "ttl": 120}
+        _, d = self.call({"action": "records_add", "record": rec, "names": ["nas.example.com", "Git.Example.com."]})
+        self.assertTrue(d["ok"], d)
+        cfg = store.load_config()
+        self.assertEqual(sorted(r["name"] for r in cfg["records"]), ["git.example.com", "nas.example.com"])
+        self.assertTrue(all(r["ttl"] == 120 and r["a_unreachable"] == "keep" for r in cfg["records"]))
+        self.assertEqual(len({r["id"] for r in cfg["records"]}), 2)
+        # Already present, duplicate in the list, invalid name: nothing is saved.
+        for names, err in ((["new.example.com", "nas.example.com"], "duplicate_name"),
+                           (["a.example.com", "a.example.com"], "duplicate_name"),
+                           (["ok.example.com", "bad name"], "invalid_name"),
+                           ([], "invalid_name")):
+            _, d = self.call({"action": "records_add", "record": rec, "names": names})
+            self.assertEqual(d.get("error"), err, names)
+        self.assertEqual(len(store.load_config()["records"]), 2)
 
 
 if __name__ == "__main__":
