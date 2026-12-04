@@ -36,7 +36,9 @@ def status():
     cfg = store.load_config()
     st = store.load_state()
     accounts = [dict(a, has_key=store.has_secret(a["id"])) for a in cfg["accounts"]]
+    from .providers import provider_info
     return {"ok": True, "version": paths.version(), "settings": cfg["settings"], "accounts": accounts,
+            "providers": provider_info(),
             "records": cfg["records"], "state": st, "service": service_running(), "now": int(time.time())}
 
 

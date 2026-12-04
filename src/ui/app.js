@@ -490,6 +490,10 @@
         fill(hostBox, notice("warn", t("records.hosts_failed"), " ", errText(res.error, res.detail)));
         return;
       }
+      if (res.unsupported) {
+        fill(hostBox, el("p", { class: "muted" }, t("records.hosts_unsupported")));
+        return;
+      }
       S.zones = res.zones || [];
       const managed = new Set(res.managed || []);
       const rows = (res.hosts || []).map((h) => {
@@ -623,7 +627,7 @@
         el("p", { class: "muted" }, t("provider." + a.provider)),
         box,
         el("div", { class: "actions" },
-          button(t("accounts.test"), {
+          (S.data.providers[a.provider] || {}).lists_zones === false ? null : button(t("accounts.test"), {
             small: true, onclick: async () => {
               fill(box, el("p", { class: "loading" }, t("common.loading")));
               const r = await api("account_test", { id: a.id });
@@ -643,22 +647,94 @@
     return out;
   }
 
+  // Where users create the credentials, per provider.
+  const PROVIDER_LINKS = {
+    ionos: "https://developer.hosting.ionos.de/keys",
+    cloudflare: "https://dash.cloudflare.com/profile/api-tokens",
+    hetzner: "https://console.hetzner.com/",
+    desec: "https://desec.io/tokens",
+    duckdns: "https://www.duckdns.org/",
+    dynv6: "https://dynv6.com/keys"
+  };
+
   function editAccount(acc) {
-    const name = input({ value: acc ? acc.name : "IONOS", maxlength: "60" });
-    const key = input({ type: "password", autocomplete: "new-password", placeholder: acc ? t("accounts.key_keep") : "" });
+    const infos = S.data.providers || {};
+    const names = Object.keys(infos);
+    let provider = acc ? acc.provider : (names.includes("ionos") ? "ionos" : names[0]);
+    const providerSel = select(names.map((n) => [n, t("provider." + n)]), provider);
+    if (acc) providerSel.disabled = true;
+    const name = input({ value: acc ? acc.name : t("provider." + provider), maxlength: "60" });
+    const fieldsBox = el("div", { class: "form-group" });
     const msg = el("div");
+    let inputs = {};
+
+    function renderFields() {
+      const info = infos[provider] || { fields: [] };
+      inputs = {};
+      const rows = info.fields.map((f) => {
+        let ctl;
+        if (f.kind === "choice") {
+          ctl = select(f.choices.map((c) => [c, tOr("pchoice." + f.key + "." + c, c)]), (acc && acc[f.key]) || f.choices[0]);
+        } else if (f.kind === "secret") {
+          ctl = input({ type: "password", autocomplete: "new-password", placeholder: acc ? t("accounts.key_keep") : "" });
+        } else {
+          ctl = input({ value: (acc && acc[f.key]) || "", placeholder: tOr("pfield." + f.key + "_placeholder", "") });
+        }
+        inputs[f.key] = ctl;
+        const label = t("pfield." + f.key) + (f.optional && !f.show_if ? " " + t("accounts.optional") : "");
+        const row = field(label, ctl, tOr("pfield." + provider + "." + f.key + "_help", tOr("pfield." + f.key + "_help", "")));
+        if (f.show_if) row.dataset.showIf = JSON.stringify(f.show_if);
+        return row;
+      });
+      // Fields that only matter for one choice (e.g. the URL of a custom
+      // DynDNS2 service) are hidden otherwise.
+      const applyShowIf = () => {
+        for (const row of rows) {
+          if (!row.dataset.showIf) continue;
+          const cond = JSON.parse(row.dataset.showIf);
+          row.hidden = !Object.entries(cond).every(([k, v]) => inputs[k] && inputs[k].value === v);
+        }
+      };
+      for (const ctl of Object.values(inputs)) if (ctl.tagName === "SELECT") ctl.addEventListener("change", applyShowIf);
+      const choiceHelp = el("div");
+      const updateChoiceHelp = () => {
+        const parts = info.fields.filter((f) => f.kind === "choice")
+          .map((f) => tOr("pchoice." + f.key + "." + inputs[f.key].value + "_help", "")).filter(Boolean);
+        fill(choiceHelp, parts.length ? notice("info", parts.join(" ")) : null);
+      };
+      for (const ctl of Object.values(inputs)) if (ctl.tagName === "SELECT") ctl.addEventListener("change", updateChoiceHelp);
+      applyShowIf();
+      updateChoiceHelp();
+      rows.push(choiceHelp);
+      const link = PROVIDER_LINKS[provider];
+      fill(fieldsBox, tOr("provider." + provider + "_desc", "") ? el("p", { class: "muted" }, t("provider." + provider + "_desc")) : null,
+        rows,
+        link ? el("p", { class: "help" }, t("accounts.where_credentials"), " ",
+          el("a", { href: link, target: "_blank", rel: "noopener noreferrer" }, link.replace(/^https:\/\//, ""))) : null,
+        info.update_only ? notice("warn", t("accounts.update_only_note")) : null);
+    }
+    providerSel.addEventListener("change", () => {
+      const old = t("provider." + provider);
+      provider = providerSel.value;
+      if (!name.value || name.value === old) name.value = t("provider." + provider);
+      renderFields();
+    });
+    renderFields();
+
     const save = button(acc ? t("common.save") : t("accounts.save_test"), {
       kind: "primary", onclick: async () => {
         save.disabled = true;
         fill(msg, el("p", { class: "loading" }, t("accounts.testing")));
-        const r = await api("account_save", { id: acc ? acc.id : "", provider: "ionos", name: name.value, api_key: key.value });
+        const fields = {};
+        for (const [k, ctl] of Object.entries(inputs)) fields[k] = ctl.value;
+        const r = await api("account_save", { id: acc ? acc.id : "", provider: provider, name: name.value, fields: fields });
         save.disabled = false;
-        key.value = "";
+        for (const ctl of Object.values(inputs)) if (ctl.type === "password") ctl.value = "";
         if (!r.ok) {
-          fill(msg, notice("error", errText(r.error, r.detail)));
+          fill(msg, notice("error", errText(r.error, r.detail) + (r.field ? " (" + t("pfield." + r.field) + ")" : "")));
           return;
         }
-        fill(msg, zonesNotice(r.zones));
+        fill(msg, r.zones ? zonesNotice(r.zones) : notice("ok", t("accounts.saved_untested")));
         toast(t("accounts.saved"));
         if (!acc) setTimeout(() => show(S.data.records.length ? "accounts" : "records"), 1500);
       }
@@ -666,11 +742,9 @@
     fill(document.getElementById("view"),
       el("div", { class: "page-head" }, el("h1", null, acc ? t("accounts.edit_title", { name: acc.name }) : t("accounts.add"))),
       el("section", { class: "panel" }, el("div", { class: "form" },
-        field(t("accounts.provider"), select([["ionos", t("provider.ionos")]], "ionos")),
+        field(t("accounts.provider"), providerSel),
         field(t("accounts.name"), name),
-        field(t("accounts.api_key"), key, el("span", null, t("accounts.api_key_help"), " ",
-          el("a", { href: "https://developer.hosting.ionos.de/keys", target: "_blank", rel: "noopener noreferrer" },
-            "developer.hosting.ionos.de/keys"))),
+        fieldsBox,
         notice("info", t("accounts.key_storage")),
         msg,
         el("div", { class: "actions" }, button(t("common.cancel"), { onclick: () => show("accounts") }), save))));

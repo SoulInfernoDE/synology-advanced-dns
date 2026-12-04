@@ -14,7 +14,7 @@ import os
 import socket
 import struct
 
-TYPES = {"A": 1, "AAAA": 28}
+TYPES = {"A": 1, "AAAA": 28, "NS": 2, "SOA": 6}
 
 # A name outside the home network with A and AAAA records. If the router
 # cannot resolve it either, an empty answer is no sign of rebind protection
@@ -148,3 +148,97 @@ def rebind_check(name, rtype, local, public, timeout=3.0, control=CONTROL_NAME):
         no_type = not (cs == "ok" and ca)
     return {"local": la, "local_status": ls, "public": pa, "public_status": ps,
             "rebind": suspect and not no_type, "local_no_type": no_type}
+
+
+# --- Authoritative lookups (for providers that cannot read their records) -----
+
+def _read_name(msg, pos):
+    """Decode a (possibly compressed) domain name; returns (name, next pos)."""
+    labels, jumped, end, hops = [], False, pos, 0
+    while True:
+        if pos >= len(msg) or hops > 64:
+            raise ValueError("name")
+        n = msg[pos]
+        if n == 0:
+            pos += 1
+            break
+        if n & 0xC0 == 0xC0:
+            if not jumped:
+                end = pos + 2
+            pos = ((n & 0x3F) << 8) | msg[pos + 1]
+            jumped, hops = True, hops + 1
+            continue
+        labels.append(msg[pos + 1:pos + 1 + n].decode("ascii", "replace"))
+        pos += 1 + n
+    return ".".join(labels), (end if jumped else pos)
+
+
+def query_ns(server, name, timeout=3.0):
+    """NS names of `name` (empty when `name` is not a zone apex)."""
+    qid = struct.unpack(">H", os.urandom(2))[0]
+    packet = struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + _encode_name(name) + struct.pack(">HH", 2, 1)
+    ip, port = server
+    s = socket.socket(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.settimeout(timeout)
+        s.connect((ip, port))
+        s.send(packet)
+        while True:
+            msg = s.recv(4096)
+            if len(msg) >= 12 and struct.unpack(">H", msg[:2])[0] == qid:
+                break
+    except OSError:
+        return None
+    finally:
+        s.close()
+    try:
+        _, flags, qd, an, _, _ = struct.unpack(">HHHHHH", msg[:12])
+        if flags & 0x000F:
+            return []
+        pos = 12
+        for _ in range(qd):
+            pos = _skip_name(msg, pos) + 4
+        out = []
+        for _ in range(an):
+            pos = _skip_name(msg, pos)
+            atype, _, _, rdlen = struct.unpack(">HHIH", msg[pos:pos + 10])
+            pos += 10
+            if atype == 2:
+                out.append(_read_name(msg, pos)[0].lower())
+            pos += rdlen
+        return out
+    except (struct.error, ValueError, IndexError):
+        return None
+
+
+def authoritative_servers(name, resolver, timeout=3.0):
+    """Addresses of the name servers of the zone that holds `name`."""
+    labels = name.rstrip(".").split(".")
+    for i in range(len(labels) - 1):
+        zone = ".".join(labels[i:])
+        ns = query_ns(resolver, zone, timeout)
+        if ns:
+            out = []
+            for host in ns[:3]:
+                for rtype in ("AAAA", "A"):
+                    st, addrs = query(resolver, host, rtype, timeout)
+                    for a in addrs or []:
+                        out.append((a, 53))
+            return out
+    return []
+
+
+def lookup(name, rtype, dev=None, resolver=None, timeout=3.0):
+    """Current addresses of `name`, asked at the zone's own name servers
+    (no cache in between); falls back to the resolver. Returns (status,
+    addresses) like query()."""
+    dev = dev or {}
+    if dev.get("lookup_server"):
+        return query(parse_server(dev["lookup_server"]), name, rtype, timeout)
+    resolver = resolver or ("1.1.1.1", 53)
+    for server in authoritative_servers(name, resolver, timeout):
+        # Name servers reachable over IPv6 only work when the NAS has IPv6.
+        st, addrs = query(server, name, rtype, timeout)
+        if st in ("ok", "nxdomain"):
+            return st, addrs
+    return query(resolver, name, rtype, timeout)

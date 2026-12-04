@@ -154,12 +154,15 @@ def apply_one(prov, rec, rtype, action, value, ts, s, force, now):
     """Run the planned action for one record type. Updates ts in place."""
     name = rec["name"]
     fresh = (now - int(ts.get("verified", 0))) < int(s["verify_interval"])
+    ttl = rec["ttl"] if getattr(prov, "MANAGES_TTL", True) else None
+    if ttl is not None and hasattr(prov, "effective_ttl"):
+        ttl = prov.effective_ttl(name, ttl)  # e.g. deSEC raises it to the domain minimum
     if action == "set" and not force and fresh and same_ip(ts.get("published"), value) \
-            and ts.get("ttl") == rec["ttl"] and ts.get("status") == "ok":
+            and ts.get("ttl") == ttl and ts.get("status") == "ok":
         return  # nothing changed since the last confirmed state
     if action in ("delete", "check_kept") and not force and fresh and ts.get("published") == "" \
             and ts.get("status") in ("ok", "ipv4_unreachable", "ipv4_unreachable_kept",
-                                     "ipv4_unreachable_waiting"):
+                                     "ipv4_unreachable_waiting", "ipv4_unreachable_cannot_remove"):
         ts["status"] = "ipv4_unreachable" if action == "delete" else ts.get("_planned")
         return  # known to be absent
     cur = prov.get(name, rtype)
@@ -169,13 +172,13 @@ def apply_one(prov, rec, rtype, action, value, ts, s, force, now):
         if any(r.disabled for r in cur):
             ts["status"] = "disabled_at_provider"
             return
-        if len(cur) == 1 and same_ip(cur[0].content, value) and cur[0].ttl == rec["ttl"]:
-            ts.update({"status": "ok", "published": value, "ttl": rec["ttl"]})
+        if len(cur) == 1 and same_ip(cur[0].content, value) and (ttl is None or cur[0].ttl == ttl):
+            ts.update({"status": "ok", "published": value, "ttl": ttl})
             return
         change = prov.set(name, rtype, value, rec["ttl"], cur)
         log.info("record_set", name=name, type=rtype, old=", ".join(r.content for r in cur) or None,
                  new=value, change=change)
-        ts.update({"status": "ok", "published": value, "ttl": rec["ttl"], "changed": int(now),
+        ts.update({"status": "ok", "published": value, "ttl": ttl, "changed": int(now),
                    "current": [value]})
         return
     if action == "delete":
@@ -246,9 +249,27 @@ def run(force=False, only=None):
                 continue
             rs = st["records"].setdefault(rid, {})
             rs["name"] = rec["name"]
+            acc = accounts.get(rec["account"])
+            prov, prov_error = None, None
+            try:
+                if acc is None:
+                    raise ProviderError("account_missing", retry=False)
+                if rec["account"] not in provs:
+                    provs[rec["account"]] = get_provider(acc, store.load_secret(acc["id"]), dev)
+                prov = provs[rec["account"]]
+                prov.resolver = res[1]
+            except ProviderError as e:
+                prov_error = e
+            plans = {rtype: plan(rec, rtype, net, rs.setdefault(rtype, {})) for rtype in ("AAAA", "A")}
+            if prov is not None and not prov.CAN_DELETE and plans["A"][0] == "delete":
+                # This provider cannot remove records: report instead.
+                plans["A"] = ("check_kept", None, "ipv4_unreachable_cannot_remove")
+            if prov is not None and prov.UPDATE_ONLY:
+                prov.prepare(rec["name"], plans["A"][1] if plans["A"][0] == "set" else None,
+                             plans["AAAA"][1] if plans["AAAA"][0] == "set" else None)
             for rtype in ("AAAA", "A"):
-                ts = rs.setdefault(rtype, {})
-                action, value, status = plan(rec, rtype, net, ts)
+                ts = rs[rtype]
+                action, value, status = plans[rtype]
                 ts["desired"] = value
                 if action is None:
                     ts["status"] = status
@@ -258,14 +279,11 @@ def run(force=False, only=None):
                     summary["skipped"] += 1
                     continue
                 ts["_planned"] = status
-                acc = accounts.get(rec["account"])
                 before = ts.get("changed")
                 try:
-                    if acc is None:
-                        raise ProviderError("account_missing", retry=False)
-                    if rec["account"] not in provs:
-                        provs[rec["account"]] = get_provider(acc, store.load_secret(acc["id"]), dev)
-                    apply_one(provs[rec["account"]], rec, rtype, action, value, ts, s, force, now)
+                    if prov_error is not None:
+                        raise prov_error
+                    apply_one(prov, rec, rtype, action, value, ts, s, force, now)
                     if ts.get("fails"):
                         log.info("record_recovered", name=rec["name"], type=rtype)
                     ts.pop("fails", None)

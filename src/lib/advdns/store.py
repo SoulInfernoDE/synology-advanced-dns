@@ -65,7 +65,9 @@ RECORD_DEFAULTS = {
     "ttl": 60,
 }
 
-PROVIDERS = ("ionos",)
+def providers():
+    from .providers import REGISTRY
+    return tuple(REGISTRY)
 
 _ID_RE = re.compile(r"^[a-z0-9]{8,32}$")
 _HOST_RE = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9-]{2,63}$")

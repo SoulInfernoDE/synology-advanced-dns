@@ -2,10 +2,10 @@
 
 *Deutsche Fassung: [FMEA.de.md](FMEA.de.md)*
 
-Scope: version 0.1.0, provider IONOS (DNS API), DSM 7. Severity (S),
+Scope: version 0.2.0, all providers (IONOS, Cloudflare, Hetzner, deSEC, RFC 2136, dynv6, DynDNS2, DuckDNS), DSM 7. Severity (S),
 occurrence (O) and detection (D) are rated 1 (low) to 5 (high) after the
 mitigation; RPN = S × O × D. "Test" names the automated test that covers the
-mitigation (`tests/test_core.py`) or the manual check in Virtual DSM (vDSM).
+mitigation (`tests/test_core.py`, `tests/test_providers.py`) or the manual check in Virtual DSM (vDSM).
 
 | # | Failure mode | Effect | Cause | Mitigation | S | O | D | RPN | Test |
 |---|---|---|---|---|---|---|---|---|---|
@@ -41,6 +41,12 @@ mitigation (`tests/test_core.py`) or the manual check in Virtual DSM (vDSM).
 | 30 | FRITZ!Box password leaks or a fake box gets it | Router settings changed by others | Logs, process list, man-in-the-middle | Password only in secrets/ (0600), never sent (digest/PBKDF2); certificate pinned at saving, a different certificate stops before any byte is sent; jobs carry no password | 5 | 1 | 2 | 10 | `test_cgi_job_and_secrets`, code review |
 | 31 | Change hangs waiting for the confirmation | UI waits forever, change half done | Nobody at the box | Background job with 2-minute limit, authenticator code field (a wrong code is reported and can be retried), cancel button, the box's own confirmation is stopped; "lost" jobs are reported after 5 minutes | 2 | 2 | 1 | 4 | `test_second_factor_not_given`, `test_authenticator_code`, `test_authenticator_through_job`, vDSM |
 | 32 | Rebind exception set wrongly | Network settings of the box changed | Wrong interface used | Only the REST resource the box's own page uses (`generic/dns_excepted_domains`, read from its public scripts); a name is validated, added only once, read back after every change; removal asks first | 3 | 1 | 1 | 3 | `test_rebind_exceptions_with_button`, `test_rebind_exception_with_authenticator`, `test_rebind_invalid_and_not_confirmed` |
+| 33 | Update-only service fills in the carrier IPv4 | Unreachable A record published (the core failure, row 1) | DynDNS2/DuckDNS servers use the source address when no IPv4 is sent | Addresses always sent explicitly; without an IPv4 the request goes over IPv6 only (server has AAAA) or carries an explicit "leave IPv4" value (Dynu `myip=no`, DuckDNS `ipv6=`, dynv6 without `ipv4`); the A record is read from the authoritative servers before and after, a new address stops the record (`ipv4_filled_in`, 6 h, notification); INWX and OVH DynHost not offered | 4 | 2 | 2 | 16 | `test_dslite_sends_only_ipv6`, `test_ipv4_filled_in_by_service_stops`, `test_dynu_says_no_for_ipv4`, `test_duckdns` |
+| 34 | Update-only service blocks the account | Updates stop | DynDNS2 counts repeated `nochg` or automatic retries after errors as abuse | One update per name and run with both addresses; sent only when DNS differs, at most once per `verify_interval` otherwise; `badauth`/`nohost`/`abuse`/… stop the record for 6 h, `911`/`dnserr` wait 30 min; User-Agent names the program | 3 | 2 | 2 | 12 | `test_answers`, `test_reachable_sends_both_in_one_update`, `test_badauth` |
+| 35 | Unreachable A record stays at an update-only service | IPv4 clients wait (as before Advanced DNS) | DynDNS2/DuckDNS cannot delete a single record | Status "cannot remove" in the overview with the advice to remove it once at the provider; dynv6 removes it with `ipv4=-` | 3 | 3 | 1 | 9 | `test_dslite_sends_only_ipv6`, `test_dynv6_removes_a` |
+| 36 | Cloudflare record published through the proxy | AAAA/A point to Cloudflare, not to the NAS | Record proxied in the dashboard | New records are unproxied; proxied records are treated as disabled and never changed (status "disabled at the provider") | 3 | 2 | 1 | 6 | `test_cloudflare_proxied_left_alone` |
+| 37 | Hetzner or deSEC change half done or repeated | Record missing or changed every run | Asynchronous Hetzner actions; deSEC raises the TTL to the domain minimum | Hetzner actions are polled until success or error (60 s), errors are failures; the deSEC minimum TTL counts as the wanted TTL | 3 | 1 | 2 | 6 | `test_hetzner_failed_action`, `test_desec_raises_ttl_to_minimum` |
+| 38 | Forged or unsigned RFC 2136 answer taken as success | Record believed set although it is not | Spoofed TCP answer, server without the key | Every answer must carry a valid TSIG (key, algorithm, MAC over the request MAC, time within fudge); BADSIG/BADKEY/NOTAUTH are authentication errors | 4 | 1 | 1 | 4 | `test_roundtrip_and_tamper`, `test_unsigned_answer`, BIND 9 interop |
 
 ## Residual risks
 

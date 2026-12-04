@@ -28,6 +28,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+import mock_providers
+
 LOCK = threading.Lock()
 STATE = {
     "key": "pub.secret",
@@ -125,6 +127,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">'
                                        '<s:Body><u:%sResponse xmlns:u="urn:x">%s</u:%sResponse></s:Body></s:Envelope>'
                                   % (act, inner, act), "text/xml")
+            if mock_providers.handle(self, method, u, raw, STATE):
+                return None
             if not u.path.startswith("/dns/v1/"):
                 return self._send(404, [{"code": "NOT_FOUND"}])
             if self.headers.get("X-API-Key") != STATE["key"]:

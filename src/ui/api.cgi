@@ -116,10 +116,14 @@ def spawn_run(only=None):
         return False
 
 
-def check_key(provider, api_key):
-    """Try a key and return the zones it can see, or fail with a code."""
+def check_account(account, secret):
+    """Try the credentials and return the zones they can see (providers that
+    can list zones), or None when the provider cannot test without updating."""
     try:
-        return get_provider({"provider": provider}, {"api_key": api_key}, store.dev_overrides()).check()
+        prov = get_provider(account, secret, store.dev_overrides())
+        if not prov.LISTS_ZONES:
+            return None
+        return prov.check()
     except ProviderError as e:
         fail(e.code, detail=e.detail)
 
@@ -147,35 +151,63 @@ def act_settings_save(p):
 
 
 def act_account_save(p):
+    """Create or change a DNS account. The provider's form fields come from
+    its registry entry; secret fields go to secrets/, the rest to the
+    account. On a change, empty secret fields keep the stored values."""
+    from advdns.providers import REGISTRY
     cfg = store.load_config()
     aid = p.get("id") or ""
-    provider = p.get("provider") or "ionos"
-    name = (p.get("name") or "").strip() or provider.upper()
-    key = (p.get("api_key") or "").strip()
-    if provider not in store.PROVIDERS:
-        fail("invalid_provider")
-    if not _single_line(name, 60):
-        fail("invalid_account_name")
-    if key and (not _single_line(key, 512) or not re.match(r"^[\x21-\x7e]+$", key)):
-        fail("invalid_api_key")
     acc = next((a for a in cfg["accounts"] if a["id"] == aid), None) if aid else None
     if aid and acc is None:
         fail("invalid_account")
-    if acc is None and not key:
-        fail("api_key_required")
-    zones = check_key(provider, key) if key else None
-    if acc is None:
-        acc = {"id": store.new_id(), "provider": provider}
-        cfg["accounts"].append(acc)
-    acc["name"] = name
+    provider = acc["provider"] if acc else (p.get("provider") or "ionos")
+    if provider not in REGISTRY:
+        fail("invalid_provider")
+    name = (p.get("name") or "").strip() or provider.upper()
+    if not _single_line(name, 60):
+        fail("invalid_account_name")
+    values = p.get("fields") or {}
+    if not isinstance(values, dict):
+        fail("bad_request")
+    if "api_key" in p and "api_key" not in values:  # older clients
+        values["api_key"] = p.get("api_key")
+    secret = dict(store.load_secret(acc["id"])) if acc else {}
+    plain = {}
+    for f in REGISTRY[provider]["fields"]:
+        key, kind = f["key"], f["kind"]
+        v = str(values.get(key) or "").strip()
+        if v and (not _single_line(v, 1024) or not re.match(r"^[\x20-\x7e]+$", v)):
+            fail("invalid_field", field=key)
+        if kind == "choice" and v and v not in f.get("choices", []):
+            fail("invalid_field", field=key)
+        if kind == "secret":
+            if v:
+                secret[key] = v
+            elif not secret.get(key) and not f.get("optional"):
+                fail("field_required", field=key)
+        else:
+            cond = f.get("show_if") or {}
+            shown = all(str(values.get(k) or "") == w for k, w in cond.items())
+            if not shown:
+                v = ""
+            elif not v and (not f.get("optional") or cond):
+                fail("field_required", field=key)
+            plain[key] = v
+    new = acc is None
+    account = dict(acc or {"id": store.new_id(), "provider": provider})
+    account.update(plain, name=name)
+    changed_secret = any(str(values.get(f["key"]) or "") for f in REGISTRY[provider]["fields"] if f["kind"] == "secret")
+    zones = check_account(account, secret) if (new or changed_secret or plain) else None
+    if new:
+        cfg["accounts"].append(account)
+    else:
+        cfg["accounts"] = [account if a["id"] == account["id"] else a for a in cfg["accounts"]]
     with engine.RunLock(30):
-        if key:
-            store.save_secret(acc["id"], {"api_key": key})
+        store.save_secret(account["id"], secret)
         store.save_config(cfg)
-    if key:
-        engine.reset_account(acc["id"])
-    log.info("account_saved", account=name, key_changed=bool(key))
-    respond({"ok": True, "account": dict(acc, has_key=store.has_secret(acc["id"])), "zones": zones})
+    engine.reset_account(account["id"])
+    log.info("account_saved", account=name, key_changed=changed_secret)
+    respond({"ok": True, "account": dict(account, has_key=store.has_secret(account["id"])), "zones": zones})
 
 
 def act_account_test(p):
@@ -183,10 +215,7 @@ def act_account_test(p):
     acc = next((a for a in cfg["accounts"] if a["id"] == p.get("id")), None)
     if acc is None:
         fail("invalid_account")
-    sec = store.load_secret(acc["id"])
-    if not sec.get("api_key"):
-        fail("no_api_key")
-    respond({"ok": True, "zones": check_key(acc["provider"], sec["api_key"])})
+    respond({"ok": True, "zones": check_account(acc, store.load_secret(acc["id"]))})
 
 
 def act_account_hosts(p):
@@ -196,10 +225,11 @@ def act_account_hosts(p):
     if acc is None:
         fail("invalid_account")
     sec = store.load_secret(acc["id"])
-    if not sec.get("api_key"):
-        fail("no_api_key")
     try:
         prov = get_provider(acc, sec, store.dev_overrides())
+        if not prov.LISTS_ZONES:
+            respond({"ok": True, "hosts": [], "zones": [], "managed": sorted(r["name"] for r in cfg["records"]),
+                     "unsupported": True})
         hosts = prov.hosts()
         zones = prov.check()
     except ProviderError as e:

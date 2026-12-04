@@ -52,11 +52,12 @@ detects this and leaves the A record out, or removes it.
   the same step, one per line, with shared settings.
 - **Anonymized view**: the eye button next to the page title masks addresses
   and names everywhere (overview, records, zones, log), e.g. for screenshots.
-- **Safe key storage**: the API key is stored readable only by the package,
+- **Safe key storage**: API keys, tokens and passwords are stored readable only by the package,
   never shown again, never logged and never passed on a command line.
-- **Provider interface**: providers are small modules
-  (`src/lib/advdns/providers/`). Version 0.1 ships IONOS; Cloudflare, Hetzner,
-  deSEC, INWX, DuckDNS and generic DynDNS2/RFC 2136 are planned.
+- **Many DNS providers**: IONOS, Cloudflare, Hetzner DNS, deSEC, your own
+  name server (RFC 2136 with TSIG), dynv6, DynDNS2 services (Strato, Dynu,
+  No-IP, selfHOST, spDYN or your own URL) and DuckDNS. Providers are small
+  modules (`src/lib/advdns/providers/`).
 - English and German user interface; the appearance follows the operating
   system (light or dark) unless set otherwise.
 
@@ -106,7 +107,23 @@ on the box), press a button on the box or dial a code. They run as a
 background job and wait up to two minutes; a wrong code can be corrected.
 TR-064 (only used for the UPnP switch) offers button and telephone only.
 
-## IONOS
+## DNS providers
+
+| Provider | Account fields | Removes an unreachable A | Notes |
+|---|---|---|---|
+| IONOS | API key | yes | DNS API |
+| Cloudflare | API token (Zone: Read, DNS: Edit) | yes | records are created unproxied; proxied records are left alone |
+| Hetzner DNS | API token of the project | yes | zones in the Hetzner Console (Cloud API); the old DNS Console API is shut down |
+| deSEC | token | yes | a TTL below the domain minimum is raised to it |
+| Own name server (RFC 2136) | server, TSIG key name, algorithm, secret | yes | BIND, Knot, PowerDNS, …; HMAC-SHA256/512, answers must be signed |
+| dynv6 | HTTP token | yes | the record name is the zone (e.g. `home.dynv6.net`) |
+| DynDNS2: Strato, Dynu, No-IP, selfHOST, spDYN, own URL | user name, password | no (reported) | update-only services, see below |
+| DuckDNS | token | no (reported) | names below `duckdns.org` |
+
+The list of existing names in the record form works for all providers that
+can list their zones (IONOS, Cloudflare, Hetzner, deSEC).
+
+### IONOS
 
 Advanced DNS uses the official IONOS DNS API
 (<https://developer.hosting.ionos.de/docs/dns>). Create an API key at
@@ -116,7 +133,35 @@ called over IPv4 and its effect on existing A records is not documented.
 
 Advanced DNS manages the A and AAAA records of the names you enter. If a name
 has several records of one type, they are replaced by the one address (the
-old values are logged). Records disabled in the IONOS panel are left alone.
+old values are logged). Records disabled in the IONOS panel (or proxied at
+Cloudflare) are left alone.
+
+### Update-only services (DynDNS2, DuckDNS, dynv6)
+
+These services only take "point this name at these addresses"; they cannot
+list or read records. Advanced DNS reads the current addresses from DNS (from
+the zone's authoritative name servers) and sends both addresses in one
+update, only when something changed.
+
+The danger with them: many fill in the address the request comes from when
+no IPv4 is given. Behind DS-Lite that is the shared IPv4 of the provider's
+gateway, exactly the address that must not be published. So, when no IPv4 may
+be published:
+
+- the update goes out **over IPv6 only** where the service has an IPv6
+  address (Strato, selfHOST, spDYN, own URL), or the service is told
+  explicitly to leave IPv4 alone (Dynu `myip=no`; DuckDNS with `ipv6=`;
+  dynv6 without `ipv4`);
+- afterwards the A record is read again; if an address appeared that
+  Advanced DNS did not send, the record stops with an error
+  ("ipv4_filled_in") instead of fighting the service.
+
+These services cannot remove a single A record (except dynv6 with
+`ipv4=-`): an A record that should go away is reported, remove it once in the
+provider's panel. No-IP can only be reached over IPv4; the IPv6 is sent
+explicitly, and the check above catches a service that fills in the IPv4
+anyway. **INWX and OVH DynHost are not offered**: without an IPv4 in the
+request they set a placeholder (INWX: 127.0.0.1) or the source address.
 
 ## Installation
 
@@ -126,8 +171,8 @@ old values are logged). Records disabled in the IONOS panel are left alone.
 3. **Switch off any other DynDNS updater for the same names first** (DSM
    *External Access › DDNS*, other packages or containers). Two updaters
    overwrite each other.
-4. Open Advanced DNS, add the IONOS key under *DNS accounts*, then add the
-   names under *Records*.
+4. Open Advanced DNS, add the provider's key under *DNS accounts*, then add
+   the names under *Records*.
 
 Requires DSM 7 with its built-in Python 3.8 or newer (checked on install).
 
@@ -170,7 +215,7 @@ tools/render-icons.sh         # PNG icons from assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 51 tests, mock IONOS API and DNS, no network
+python3 -m unittest discover -s tests -v   # 74 tests, mock provider APIs and DNS, no network
 python3 tests/check_i18n.py                # translation catalogs
 python3 tests/dev_env.py 8098              # UI with mock data on http://127.0.0.1:8098
 ```
@@ -178,14 +223,20 @@ python3 tests/dev_env.py 8098              # UI with mock data on http://127.0.0
 The tests run with Python 3.8 (as on DSM) and newer. The package was tested
 in Virtual DSM 7.4.1 against the mock server: install, service start as the
 package user, API with DSM authentication checks, DS-Lite detection, AAAA
-creation and the delayed removal of the unreachable A record.
+creation and the delayed removal of the unreachable A record. The RFC 2136
+provider was tested against BIND 9 (create, change, delete, HMAC-SHA256 and
+HMAC-SHA512, wrong secret and unknown key), also from Python 3.8 in DSM.
 
 ## Status and limitations
 
-Beta (0.1). Not tested yet:
+Beta (0.2). IONOS and the FRITZ!Box functions run on a real DS923+ with DSM
+7.4 and a FRITZ!Box 6690 on DS-Lite. Not tested yet:
 
-- a real IONOS zone (only the mock; the live API was reached only with a
-  dummy key, which it rejected with 401 as expected),
+- the live APIs of Cloudflare, Hetzner, deSEC, dynv6, DuckDNS and the
+  DynDNS2 services (only mocks built from their documentation); in
+  particular whether Strato, No-IP, selfHOST and spDYN leave an existing A
+  record alone on an IPv6-only update (the A check after each update stops
+  the record if not),
 - a real NAS with native IPv6 (the IPv6 detection was tested with recorded
   `/proc/net/if_inet6` data),
 - routers other than the FRITZ!Box answer format (the UPnP request is the

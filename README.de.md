@@ -59,12 +59,13 @@ den A-Eintrag weg oder entfernt ihn.
 - **Anonymisierte Ansicht**: Das Augen-Symbol neben dem Seitentitel maskiert
   Adressen und Namen überall (Übersicht, Einträge, Zonen, Protokoll), etwa für
   Bildschirmfotos.
-- **Sichere Schlüsselablage**: Der API-Schlüssel ist nur für das Paket lesbar,
-  wird nie wieder angezeigt, nie protokolliert und nie auf einer
-  Kommandozeile übergeben.
-- **Anbieter-Schnittstelle**: Anbieter sind kleine Module
-  (`src/lib/advdns/providers/`). Version 0.1 bringt IONOS mit; Cloudflare,
-  Hetzner, deSEC, INWX, DuckDNS und generisches DynDNS2/RFC 2136 sind geplant.
+- **Sichere Schlüsselablage**: API-Schlüssel, Tokens und Passwörter sind nur
+  für das Paket lesbar, werden nie wieder angezeigt, nie protokolliert und nie
+  auf einer Kommandozeile übergeben.
+- **Viele DNS-Anbieter**: IONOS, Cloudflare, Hetzner DNS, deSEC, eigener
+  Nameserver (RFC 2136 mit TSIG), dynv6, DynDNS2-Dienste (Strato, Dynu, No-IP,
+  selfHOST, spDYN oder eigene URL) und DuckDNS. Anbieter sind kleine Module
+  (`src/lib/advdns/providers/`).
 - Oberfläche auf Englisch und Deutsch; das Erscheinungsbild folgt dem
   Betriebssystem (hell oder dunkel), sofern nicht anders eingestellt.
 
@@ -118,7 +119,23 @@ Hintergrundauftrag und warten bis zu zwei Minuten; ein falscher Code lässt
 sich korrigieren. TR-064 (nur für den UPnP-Schalter genutzt) kennt nur Taste
 und Telefon.
 
-## IONOS
+## DNS-Anbieter
+
+| Anbieter | Felder des Kontos | Entfernt eine unerreichbare A | Hinweise |
+|---|---|---|---|
+| IONOS | API-Schlüssel | ja | DNS-API |
+| Cloudflare | API-Token (Zone: Lesen, DNS: Bearbeiten) | ja | Einträge ohne Proxy; Einträge mit Proxy bleiben unangetastet |
+| Hetzner DNS | API-Token des Projekts | ja | Zonen in der Hetzner Console (Cloud-API); die alte API der DNS Console ist abgeschaltet |
+| deSEC | Token | ja | eine TTL unter dem Minimum der Domain wird darauf angehoben |
+| Eigener Nameserver (RFC 2136) | Server, Name des TSIG-Schlüssels, Algorithmus, Geheimnis | ja | BIND, Knot, PowerDNS, …; HMAC-SHA256/512, Antworten müssen signiert sein |
+| dynv6 | HTTP-Token | ja | der Name des Eintrags ist die Zone (z. B. `meinzuhause.dynv6.net`) |
+| DynDNS2: Strato, Dynu, No-IP, selfHOST, spDYN, eigene URL | Benutzername, Passwort | nein (gemeldet) | Dienste nur mit Update, siehe unten |
+| DuckDNS | Token | nein (gemeldet) | Namen unterhalb von `duckdns.org` |
+
+Die Liste vorhandener Namen im Formular für Einträge gibt es bei allen
+Anbietern, die ihre Zonen auflisten können (IONOS, Cloudflare, Hetzner, deSEC).
+
+### IONOS
 
 Advanced DNS nutzt die offizielle IONOS-DNS-API
 (<https://developer.hosting.ionos.de/docs/dns>). Legen Sie unter
@@ -130,7 +147,35 @@ seine Wirkung auf vorhandene A-Einträge ist nicht dokumentiert.
 Advanced DNS verwaltet die A- und AAAA-Einträge der eingetragenen Namen. Hat
 ein Name mehrere Einträge eines Typs, werden sie durch die eine Adresse
 ersetzt (die alten Werte stehen im Protokoll). Im IONOS-Panel deaktivierte
-Einträge bleiben unberührt.
+(oder bei Cloudflare über den Proxy laufende) Einträge bleiben unangetastet.
+
+### Dienste nur mit Update (DynDNS2, DuckDNS, dynv6)
+
+Diese Dienste kennen nur „diesen Namen auf diese Adressen setzen“; Einträge
+auflisten oder lesen können sie nicht. Advanced DNS liest die aktuellen
+Adressen aus dem DNS (bei den zuständigen Nameservern der Zone) und sendet
+beide Adressen in einem Update, nur wenn sich etwas geändert hat.
+
+Die Gefahr dabei: Viele setzen die Absenderadresse ein, wenn keine IPv4
+mitkommt. Hinter DS-Lite ist das die geteilte IPv4 des Gateways beim
+Anbieter, also genau die Adresse, die nicht veröffentlicht werden darf.
+Darf keine IPv4 veröffentlicht werden, gilt deshalb:
+
+- Das Update geht **nur über IPv6** hinaus, wo der Dienst eine IPv6-Adresse
+  hat (Strato, selfHOST, spDYN, eigene URL), oder der Dienst bekommt
+  ausdrücklich gesagt, die IPv4 nicht anzufassen (Dynu `myip=no`; DuckDNS mit
+  `ipv6=`; dynv6 ohne `ipv4`).
+- Danach wird der A-Eintrag erneut gelesen; taucht eine Adresse auf, die
+  Advanced DNS nicht gesendet hat, hält der Eintrag mit einem Fehler an
+  („ipv4_filled_in“), statt gegen den Dienst anzuarbeiten.
+
+Einen einzelnen A-Eintrag können diese Dienste nicht entfernen (außer dynv6
+mit `ipv4=-`): Ein A-Eintrag, der weg müsste, wird gemeldet; entfernen Sie ihn
+einmal im Kundenbereich des Anbieters. No-IP ist nur über IPv4 erreichbar; die
+IPv6 wird ausdrücklich gesendet, und die Prüfung oben erkennt einen Dienst,
+der trotzdem die IPv4 einsetzt. **INWX und OVH DynHost werden nicht
+angeboten**: Ohne IPv4 in der Anfrage setzen sie einen Platzhalter (INWX:
+127.0.0.1) oder die Absenderadresse ein.
 
 ## Installation
 
@@ -140,8 +185,8 @@ Einträge bleiben unberührt.
 3. **Vorher jeden anderen DynDNS-Updater für dieselben Namen abschalten**
    (DSM *Externer Zugriff › DDNS*, andere Pakete oder Container). Zwei Updater
    überschreiben sich gegenseitig.
-4. Advanced DNS öffnen, unter *DNS-Konten* den IONOS-Schlüssel hinzufügen,
-   dann unter *Einträge* die Namen.
+4. Advanced DNS öffnen, unter *DNS-Konten* den Schlüssel des Anbieters
+   hinzufügen, dann unter *Einträge* die Namen.
 
 Voraussetzung: DSM 7 mit seinem eingebauten Python 3.8 oder neuer (wird bei
 der Installation geprüft).
@@ -186,7 +231,7 @@ tools/render-icons.sh         # PNG-Icons aus assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 51 Tests, IONOS-API und DNS als Mock, ohne Netz
+python3 -m unittest discover -s tests -v   # 74 Tests, Anbieter-APIs und DNS als Mock, ohne Netz
 python3 tests/check_i18n.py                # Übersetzungskataloge
 python3 tests/dev_env.py 8098              # Oberfläche mit Mock-Daten auf http://127.0.0.1:8098
 ```
@@ -195,14 +240,20 @@ Die Tests laufen mit Python 3.8 (wie auf DSM) und neuer. Das Paket wurde in
 Virtual DSM 7.4.1 gegen den Mock-Server getestet: Installation, Dienststart
 als Paketbenutzer, API mit den DSM-Anmeldeprüfungen, DS-Lite-Erkennung,
 Anlegen des AAAA-Eintrags und das verzögerte Entfernen des unerreichbaren
-A-Eintrags.
+A-Eintrags. Der RFC-2136-Anbieter wurde gegen BIND 9 getestet (Anlegen,
+Ändern, Löschen, HMAC-SHA256 und HMAC-SHA512, falsches Geheimnis und
+unbekannter Schlüssel), auch aus Python 3.8 in DSM.
 
 ## Stand und Grenzen
 
-Beta (0.1). Noch nicht getestet:
+Beta (0.2). IONOS und die FRITZ!Box-Funktionen laufen auf einer echten
+DS923+ mit DSM 7.4 und einer FRITZ!Box 6690 an DS-Lite. Noch nicht getestet:
 
-- eine echte IONOS-Zone (nur der Mock; die echte API wurde nur mit einem
-  Dummy-Schlüssel erreicht, den sie wie erwartet mit 401 ablehnte),
+- die echten APIs von Cloudflare, Hetzner, deSEC, dynv6, DuckDNS und den
+  DynDNS2-Diensten (nur Mocks nach deren Dokumentation); insbesondere, ob
+  Strato, No-IP, selfHOST und spDYN einen vorhandenen A-Eintrag bei einem
+  reinen IPv6-Update in Ruhe lassen (sonst hält die A-Prüfung nach jedem
+  Update den Eintrag an),
 - eine echte NAS mit nativem IPv6 (die IPv6-Erkennung wurde mit
   aufgezeichneten `/proc/net/if_inet6`-Daten getestet),
 - andere Router als das Antwortformat der FRITZ!Box (die UPnP-Anfrage ist das

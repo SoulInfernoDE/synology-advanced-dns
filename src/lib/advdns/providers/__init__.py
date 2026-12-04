@@ -3,7 +3,17 @@
 A provider manages the A and AAAA records of one account. The engine asks
 for the current records of a name and type and then sets or deletes them;
 every provider implements the same small interface, so new providers only
-add a module here and an entry in PROVIDERS.
+add a module here and an entry in REGISTRY.
+
+Two kinds of providers:
+
+* Record providers (IONOS, Cloudflare, Hetzner, deSEC, RFC 2136) read, set and
+  delete single records through an API.
+* Update-only providers (DynDNS2 services, DuckDNS) can only "point this name
+  at these addresses". They have no way to read or delete records: the
+  current state is read from DNS, both addresses of a name go out in one
+  update, and an A record that must go away is reported instead of removed
+  (see UpdateOnlyProvider).
 """
 
 
@@ -39,16 +49,18 @@ class Record:
 
 
 class Provider:
-    """Base class. Subclasses set NAME and SECRET_FIELDS and implement the
-    methods below."""
+    """Base class of record providers."""
 
     NAME = ""
-    # Fields of the stored secret, for the UI (never sent back to it).
-    SECRET_FIELDS = ()
+    # Capabilities (the engine and the UI read them).
+    CAN_DELETE = True       # can remove an A record
+    MANAGES_TTL = True      # the record TTL is set by Advanced DNS
+    LISTS_ZONES = True      # check() returns zones, hosts() lists names
+    UPDATE_ONLY = False
 
     def __init__(self, account, secret, dev=None):
         self.account = account
-        self.secret = secret
+        self.secret = secret or {}
         self.dev = dev or {}
 
     def check(self):
@@ -74,9 +86,112 @@ class Provider:
         raise NotImplementedError
 
 
+class UpdateOnlyProvider(Provider):
+    """Base class of providers that can only set the addresses of a name.
+
+    prepare(name, ipv4, ipv6) is called by the engine before a record is
+    handled, with the addresses that should be published (None = no such
+    record). set() then sends ONE update with both, at most once per run.
+    Subclasses implement send(name, ipv4, ipv6) and must make sure that an
+    IPv4 is never filled in by the server when ipv4 is None.
+    """
+
+    CAN_DELETE = False
+    MANAGES_TTL = False
+    LISTS_ZONES = False
+    UPDATE_ONLY = True
+
+    def __init__(self, account, secret, dev=None):
+        Provider.__init__(self, account, secret, dev)
+        self._want = {}
+        self._sent = set()
+
+    def prepare(self, name, ipv4, ipv6):
+        self._want[name] = (ipv4, ipv6)
+
+    def check(self):
+        return []
+
+    def hosts(self):
+        return []
+
+    def get(self, name, rtype):
+        """Read the published addresses from DNS (the authoritative servers
+        when they can be found, else the configured public resolver)."""
+        from .. import dnsq
+        status, addrs = dnsq.lookup(name, rtype, self.dev, getattr(self, "resolver", None))
+        if status == "error":
+            raise ProviderError("dns_lookup_failed", detail="%s %s" % (name, rtype))
+        return [Record(None, name, rtype, a, None) for a in addrs or []]
+
+    def set(self, name, rtype, content, ttl, current):
+        ipv4, ipv6 = self._want.get(name, (None, None))
+        if rtype == "A":
+            ipv4 = content
+        else:
+            ipv6 = content
+        if name in self._sent:
+            return "updated"
+        self.send(name, ipv4, ipv6)
+        self._sent.add(name)
+        return "updated"
+
+    def delete(self, name, rtype, current):
+        raise ProviderError("cannot_delete", retry=False)
+
+    def send(self, name, ipv4, ipv6):
+        raise NotImplementedError
+
+
+# Provider registry: module, class and the fields of the account form.
+# Field kinds: "secret" (stored in secrets/, never shown again), "text",
+# "choice" (with "choices"). "optional": may stay empty.
+REGISTRY = {
+    "ionos": {"module": "ionos", "cls": "IonosProvider",
+              "fields": [{"key": "api_key", "kind": "secret"}]},
+    "cloudflare": {"module": "cloudflare", "cls": "CloudflareProvider",
+                   "fields": [{"key": "api_token", "kind": "secret"}]},
+    "hetzner": {"module": "hetzner", "cls": "HetznerProvider",
+                "fields": [{"key": "api_token", "kind": "secret"}]},
+    "desec": {"module": "desec", "cls": "DesecProvider",
+              "fields": [{"key": "token", "kind": "secret"}]},
+    "dyndns2": {"module": "dyndns", "cls": "DynDns2Provider",
+                "fields": [{"key": "preset", "kind": "choice",
+                            "choices": ["strato", "dynu", "noip", "selfhost", "spdyn", "custom"]},
+                           {"key": "url", "kind": "text", "optional": True, "show_if": {"preset": "custom"}},
+                           {"key": "username", "kind": "text"},
+                           {"key": "password", "kind": "secret"}]},
+    "duckdns": {"module": "dyndns", "cls": "DuckDnsProvider",
+                "fields": [{"key": "token", "kind": "secret"}]},
+    "dynv6": {"module": "dyndns", "cls": "Dynv6Provider",
+              "fields": [{"key": "token", "kind": "secret"}]},
+    "rfc2136": {"module": "rfc2136", "cls": "Rfc2136Provider",
+                "fields": [{"key": "server", "kind": "text"},
+                           {"key": "key_name", "kind": "text"},
+                           {"key": "algorithm", "kind": "choice", "choices": ["hmac-sha256", "hmac-sha512"]},
+                           {"key": "tsig_secret", "kind": "secret"},
+                           {"key": "zone", "kind": "text", "optional": True}]},
+}
+
+
+def provider_info():
+    """Registry data for the UI (no module names)."""
+    out = {}
+    for name, r in REGISTRY.items():
+        cls = _class(name)
+        out[name] = {"fields": r["fields"], "update_only": cls.UPDATE_ONLY, "can_delete": cls.CAN_DELETE,
+                     "manages_ttl": cls.MANAGES_TTL, "lists_zones": cls.LISTS_ZONES}
+    return out
+
+
+def _class(name):
+    import importlib
+    r = REGISTRY[name]
+    return getattr(importlib.import_module("." + r["module"], __name__), r["cls"])
+
+
 def get_provider(account, secret, dev=None):
     name = account.get("provider")
-    if name == "ionos":
-        from .ionos import IonosProvider
-        return IonosProvider(account, secret, dev)
-    raise ProviderError("unknown_provider", retry=False)
+    if name not in REGISTRY:
+        raise ProviderError("unknown_provider", retry=False)
+    return _class(name)(account, secret, dev)

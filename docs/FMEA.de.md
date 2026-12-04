@@ -2,10 +2,10 @@
 
 *English version: [FMEA.md](FMEA.md)*
 
-Umfang: Version 0.1.0, Anbieter IONOS (DNS-API), DSM 7. Bedeutung (B),
+Umfang: Version 0.2.0, alle Anbieter (IONOS, Cloudflare, Hetzner, deSEC, RFC 2136, dynv6, DynDNS2, DuckDNS), DSM 7. Bedeutung (B),
 Auftreten (A) und Entdeckung (E) sind nach der Gegenmaßnahme von 1 (gering)
 bis 5 (hoch) bewertet; RPZ = B × A × E. „Test“ nennt den automatischen Test
-(`tests/test_core.py`) oder die Prüfung in der Virtual DSM (vDSM).
+(`tests/test_core.py`, `tests/test_providers.py`) oder die Prüfung in der Virtual DSM (vDSM).
 
 | # | Fehler | Folge | Ursache | Gegenmaßnahme | B | A | E | RPZ | Test |
 |---|---|---|---|---|---|---|---|---|---|
@@ -41,6 +41,12 @@ bis 5 (hoch) bewertet; RPZ = B × A × E. „Test“ nennt den automatischen Tes
 | 30 | FRITZ!Box-Kennwort gelangt nach außen oder an eine falsche Box | Routereinstellungen durch Dritte geändert | Protokolle, Prozessliste, Man-in-the-Middle | Kennwort nur in secrets/ (0600), nie übertragen (Digest/PBKDF2); Zertifikat beim Speichern festgehalten, ein anderes Zertifikat stoppt vor dem ersten gesendeten Byte; Aufträge enthalten kein Kennwort | 5 | 1 | 2 | 10 | `test_cgi_job_and_secrets`, Code-Review |
 | 31 | Änderung hängt beim Warten auf die Bestätigung | Oberfläche wartet ewig, Änderung halb fertig | Niemand an der Box | Hintergrundauftrag mit 2-Minuten-Grenze, Codefeld für die Authenticator-App (ein falscher Code wird gemeldet und lässt sich wiederholen), Abbrechen-Knopf, die Bestätigung an der Box wird beendet; „verlorene“ Aufträge werden nach 5 Minuten gemeldet | 2 | 2 | 1 | 4 | `test_second_factor_not_given`, `test_authenticator_code`, `test_authenticator_through_job`, vDSM |
 | 32 | Rebind-Ausnahme falsch gesetzt | Netzwerkeinstellungen der Box verändert | Falsche Schnittstelle benutzt | Nur die REST-Ressource, die die Seite der Box selbst nutzt (`generic/dns_excepted_domains`, aus ihren öffentlichen Skripten gelesen); Name wird geprüft, nur einmal eingetragen, nach jeder Änderung zurückgelesen; Entfernen fragt nach | 3 | 1 | 1 | 3 | `test_rebind_exceptions_with_button`, `test_rebind_exception_with_authenticator`, `test_rebind_invalid_and_not_confirmed` |
+| 33 | Dienst nur mit Update setzt die Carrier-IPv4 ein | Unerreichbarer A-Eintrag veröffentlicht (der Kernfehler, Zeile 1) | DynDNS2-/DuckDNS-Server nehmen die Absenderadresse, wenn keine IPv4 mitkommt | Adressen immer ausdrücklich gesendet; ohne IPv4 geht die Anfrage nur über IPv6 (Server hat AAAA) oder trägt einen ausdrücklichen „IPv4 nicht anfassen“-Wert (Dynu `myip=no`, DuckDNS `ipv6=`, dynv6 ohne `ipv4`); der A-Eintrag wird vorher und nachher bei den zuständigen Servern gelesen, eine neue Adresse hält den Eintrag an (`ipv4_filled_in`, 6 h, Benachrichtigung); INWX und OVH DynHost nicht angeboten | 4 | 2 | 2 | 16 | `test_dslite_sends_only_ipv6`, `test_ipv4_filled_in_by_service_stops`, `test_dynu_says_no_for_ipv4`, `test_duckdns` |
+| 34 | Dienst nur mit Update sperrt das Konto | Updates bleiben aus | DynDNS2 wertet wiederholtes `nochg` oder automatische Wiederholungen nach Fehlern als Missbrauch | Ein Update je Name und Lauf mit beiden Adressen; nur gesendet, wenn das DNS abweicht, sonst höchstens einmal je `verify_interval`; `badauth`/`nohost`/`abuse`/… halten den Eintrag 6 h an, `911`/`dnserr` warten 30 min; der User-Agent nennt das Programm | 3 | 2 | 2 | 12 | `test_answers`, `test_reachable_sends_both_in_one_update`, `test_badauth` |
+| 35 | Unerreichbarer A-Eintrag bleibt bei einem Dienst nur mit Update | IPv4-Clients warten (wie vor Advanced DNS) | DynDNS2/DuckDNS können keinen einzelnen Eintrag löschen | Status „kann nicht entfernen“ in der Übersicht mit dem Rat, ihn einmal beim Anbieter zu entfernen; dynv6 entfernt ihn mit `ipv4=-` | 3 | 3 | 1 | 9 | `test_dslite_sends_only_ipv6`, `test_dynv6_removes_a` |
+| 36 | Cloudflare-Eintrag über den Proxy veröffentlicht | AAAA/A zeigen auf Cloudflare, nicht auf die NAS | Proxy im Dashboard eingeschaltet | Neue Einträge ohne Proxy; Einträge mit Proxy gelten als deaktiviert und werden nie geändert (Status „beim Anbieter deaktiviert“) | 3 | 2 | 1 | 6 | `test_cloudflare_proxied_left_alone` |
+| 37 | Änderung bei Hetzner oder deSEC halb oder wiederholt | Eintrag fehlt oder wird bei jedem Lauf geändert | Asynchrone Hetzner-Aktionen; deSEC hebt die TTL auf das Minimum der Domain | Hetzner-Aktionen werden bis Erfolg oder Fehler abgefragt (60 s), Fehler sind Fehlschläge; das deSEC-Minimum gilt als gewünschte TTL | 3 | 1 | 2 | 6 | `test_hetzner_failed_action`, `test_desec_raises_ttl_to_minimum` |
+| 38 | Gefälschte oder unsignierte RFC-2136-Antwort als Erfolg gewertet | Eintrag gilt als gesetzt, ist es aber nicht | Gefälschte TCP-Antwort, Server ohne den Schlüssel | Jede Antwort braucht eine gültige TSIG (Schlüssel, Algorithmus, MAC über die Anfrage-MAC, Zeit innerhalb fudge); BADSIG/BADKEY/NOTAUTH sind Anmeldefehler | 4 | 1 | 1 | 4 | `test_roundtrip_and_tamper`, `test_unsigned_answer`, BIND-9-Interop |
 
 ## Restrisiken
 
