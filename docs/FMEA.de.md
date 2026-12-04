@@ -2,7 +2,7 @@
 
 *English version: [FMEA.md](FMEA.md)*
 
-Umfang: Version 0.2.0, alle Anbieter (IONOS, Cloudflare, Hetzner, deSEC, RFC 2136, dynv6, DynDNS2, DuckDNS), DSM 7. Bedeutung (B),
+Umfang: Version 0.3.0, alle Anbieter (IONOS, Cloudflare, Hetzner, deSEC, RFC 2136, dynv6, DynDNS2, DuckDNS), DSM 7. Bedeutung (B),
 Auftreten (A) und Entdeckung (E) sind nach der Gegenmaßnahme von 1 (gering)
 bis 5 (hoch) bewertet; RPZ = B × A × E. „Test“ nennt den automatischen Test
 (`tests/test_core.py`, `tests/test_providers.py`) oder die Prüfung in der Virtual DSM (vDSM).
@@ -47,6 +47,7 @@ bis 5 (hoch) bewertet; RPZ = B × A × E. „Test“ nennt den automatischen Tes
 | 36 | Cloudflare-Eintrag über den Proxy veröffentlicht | AAAA/A zeigen auf Cloudflare, nicht auf die NAS | Proxy im Dashboard eingeschaltet | Neue Einträge ohne Proxy; Einträge mit Proxy gelten als deaktiviert und werden nie geändert (Status „beim Anbieter deaktiviert“) | 3 | 2 | 1 | 6 | `test_cloudflare_proxied_left_alone` |
 | 37 | Änderung bei Hetzner oder deSEC halb oder wiederholt | Eintrag fehlt oder wird bei jedem Lauf geändert | Asynchrone Hetzner-Aktionen; deSEC hebt die TTL auf das Minimum der Domain | Hetzner-Aktionen werden bis Erfolg oder Fehler abgefragt (60 s), Fehler sind Fehlschläge; das deSEC-Minimum gilt als gewünschte TTL | 3 | 1 | 2 | 6 | `test_hetzner_failed_action`, `test_desec_raises_ttl_to_minimum` |
 | 38 | Gefälschte oder unsignierte RFC-2136-Antwort als Erfolg gewertet | Eintrag gilt als gesetzt, ist es aber nicht | Gefälschte TCP-Antwort, Server ohne den Schlüssel | Jede Antwort braucht eine gültige TSIG (Schlüssel, Algorithmus, MAC über die Anfrage-MAC, Zeit innerhalb fudge); BADSIG/BADKEY/NOTAUTH sind Anmeldefehler | 4 | 1 | 1 | 4 | `test_roundtrip_and_tamper`, `test_unsigned_answer`, BIND-9-Interop |
+| 39 | Eine andere DSM-App löst Änderungen aus | DNS-Eintrag, Rebind-Ausnahme oder Portfreigabe, die der Nutzer nicht wollte | `SYNO.SDS.AppLaunch`-Anfrage mit vorausgefüllten Werten einer anderen App | Das DSM-Fenster reicht nur einfache Werte der Aktion `expose` weiter; die Seite prüft sie erneut (Hostname, Port 1–65535, Anzeigetext ohne Markup, nur als Text angezeigt) und öffnet sich normal, wenn einer ungültig ist; jeder Schritt wird angezeigt und ist abwählbar, nichts läuft ohne Klick des Nutzers, vorhandene Einträge, Ausnahmen und Freigaben werden nicht erneut angelegt; die FRITZ!Box fragt eventuell selbst nach | 4 | 1 | 1 | 4 | `test_launch_handling` (`dsm_window_test.js`), Dev-UI |
 
 ## Restrisiken
 

@@ -356,6 +356,8 @@ def _fritz_fail(e):
 
 def _nas_ipv4():
     """The NAS's IPv4 in the home network (source address towards the router)."""
+    if store.dev_overrides().get("nas_ipv4"):
+        return store.dev_overrides()["nas_ipv4"]
     gw = dnsq.default_gateway_v4()
     if not gw:
         return ""

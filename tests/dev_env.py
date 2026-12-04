@@ -121,7 +121,8 @@ def main():
     fritz_srv = mock_fritz.serve()
     fb = "http://127.0.0.1:%d" % fritz_srv.server_address[1]
     d.update({"local_resolver": "127.0.0.1:%d" % dns_local, "public_resolver": "127.0.0.1:%d" % dns_public,
-              "dns_control": "control.example.org", "fritz_tr064": fb, "fritz_web": fb})
+              "dns_control": "control.example.org", "fritz_tr064": fb, "fritz_web": fb,
+              "nas_ipv4": mock_fritz.STATE["devices"][0]["localIpv4"]})
     with open(dev, "w") as f:
         json.dump(d, f)
     rt = os.path.join(ROOT, ".dev", "rt")

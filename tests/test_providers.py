@@ -328,5 +328,20 @@ class CgiAccountTests(unittest.TestCase):
         self.assertTrue(st["providers"]["dyndns2"]["update_only"])
 
 
+
+class DsmWindowTests(unittest.TestCase):
+    """Launch requests from other DSM apps (src/ui/AdvancedDNS.js); needs node."""
+
+    def test_launch_handling(self):
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        out = subprocess.run([node, os.path.join(os.path.dirname(os.path.abspath(__file__)), "dsm_window_test.js")],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1162,6 +1162,174 @@
     ];
   }
 
+  // ---------------------------------------------------------------------------
+  // Requests from other DSM apps ("make this reachable from outside")
+  // ---------------------------------------------------------------------------
+
+  const HOST_RE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+  // Checks a request passed on by the DSM window. Returns the cleaned request
+  // or null (then Advanced DNS just opens normally). Values are only ever
+  // used as text.
+  function exposeRequest(raw) {
+    if (!raw || typeof raw !== "object" || raw.action !== "expose") return null;
+    let name = typeof raw.name === "string" ? raw.name.trim().toLowerCase().replace(/\.$/, "") : "";
+    if (name && !HOST_RE.test(name)) return null;
+    const p = raw.https_port === undefined || raw.https_port === null || raw.https_port === "" ? "443" : String(raw.https_port);
+    if (!/^[0-9]{1,5}$/.test(p)) return null;
+    const port = parseInt(p, 10);
+    if (port < 1 || port > 65535) return null;
+    let requester = typeof raw.requester === "string" ? raw.requester.trim() : "";
+    if (requester.length > 60 || /[\u0000-\u001f\u007f<>]/.test(requester)) requester = "";
+    return { name: name, port: port, requester: requester };
+  }
+
+  async function openExpose(req) {
+    S.tab = null;
+    renderTabs();
+    const view = document.getElementById("view");
+    fill(view, el("p", { class: "loading" }, t("common.loading")));
+    if (!(await reload())) return;
+    const fi = await api("fritz_get");
+    let fr = null;
+    if (fi.ok && fi.configured) {
+      fill(view, el("p", { class: "loading" }, t("fritz.reading")));
+      fr = await api("fritz_check");
+    }
+    fill(view, viewExpose(req, fi, fr));
+  }
+
+  function viewExpose(req, fi, fr) {
+    const accounts = S.data.accounts || [];
+    const records = (S.data.records || []).map((x) => x.name);
+    const name = input({ value: req.name, placeholder: "app.example.com", maxlength: "253" });
+    const account = select(accounts.map((a) => [a.id, a.name]), (accounts[0] || {}).id);
+    const port = req.port;
+    const fritzOk = !!(fr && fr.ok);
+    const net = fritzOk ? fr.net || {} : (S.data.state || {}).net || {};
+    const versions = net.verdict === "reachable" ? "ipv4_ipv6" : "ipv6";
+    const nas = fritzOk ? (fr.devices || []).find((d) => d.address && d.address === fr.nas_ipv4) : null;
+
+    const stepDns = check(t("expose.step_dns"), accounts.length > 0);
+    const stepRebind = check(t("expose.step_rebind"), fritzOk && Array.isArray(fr.rebind_exceptions));
+    const stepPort = check(t("expose.step_port", { port: port, versions: t("fritz.versions_" + versions) }), fritzOk && !!nas);
+    const dnsNote = el("div", { class: "help" });
+    const rebindNote = el("div", { class: "help" });
+    const portNote = el("div", { class: "help" });
+    const jobBox = el("div", { class: "job-banner", role: "status" });
+    const results = el("ul", { class: "plain-list" });
+    const msg = el("div");
+
+    if (!accounts.length) {
+      stepDns.box.disabled = true;
+      stepDns.box.checked = false;
+      fill(dnsNote, t("expose.no_account"), " ", button(t("tab.accounts"), { small: true, onclick: () => show("accounts") }));
+    }
+    let fritzHint = null;
+    if (!fi.ok || !fi.configured) {
+      fritzHint = notice("info", t("expose.no_fritz"), " ", button(t("tab.fritz"), { small: true, onclick: () => show("fritz") }));
+    } else if (!fritzOk) {
+      fritzHint = notice("error", errText(fr.error, fr.detail));
+    }
+    if (!fritzOk) {
+      stepRebind.box.disabled = stepPort.box.disabled = true;
+    } else {
+      if (!Array.isArray(fr.rebind_exceptions)) {
+        stepRebind.box.disabled = true;
+        fill(rebindNote, t("fritz.rebind_manual"));
+      }
+      if (!nas) {
+        stepPort.box.disabled = true;
+        fill(portNote, t("expose.no_nas_device"));
+      } else {
+        const existing = (fr.sharings || []).find((s) => s.kind === "port" && s.protocol === "TCP" &&
+          Number(s.external_port) === port && s.device === nas.name);
+        if (existing) {
+          stepPort.box.checked = false;
+          fill(portNote, t("expose.port_exists", { name: existing.name }));
+        } else {
+          fill(portNote, t("expose.port_target", { device: anon(nas.name), address: anon(nas.address) }));
+        }
+      }
+    }
+    if (versions === "ipv6") portNote.append(" ", t("expose.port_ipv6_only"));
+
+    // Hints that depend on the name.
+    const updName = () => {
+      const n = name.value.trim().toLowerCase().replace(/\.$/, "");
+      if (accounts.length) {
+        const managed = records.includes(n);
+        stepDns.box.checked = !managed && stepDns.box.checked;
+        fill(dnsNote, managed ? t("expose.dns_exists") : t("expose.dns_help"));
+      }
+      if (fritzOk && Array.isArray(fr.rebind_exceptions)) {
+        const has = fr.rebind_exceptions.some((d) => String(d.name).toLowerCase() === n);
+        if (has) stepRebind.box.checked = false;
+        fill(rebindNote, has ? t("expose.rebind_exists") : t("expose.rebind_help"));
+      }
+    };
+    name.addEventListener("change", updName);
+    name.addEventListener("input", updName);
+    updName();
+
+    const addResult = (ok, text) => results.append(el("li", null, pill(ok ? "ok" : "bad", ok ? t("expose.ok") : t("expose.failed")), " ", text));
+
+    const run = button(t("expose.run"), {
+      kind: "primary", onclick: async () => {
+        const n = name.value.trim().toLowerCase().replace(/\.$/, "");
+        if (!HOST_RE.test(n)) {
+          fill(msg, notice("error", t("err.invalid_name")));
+          return;
+        }
+        if (!stepDns.box.checked && !stepRebind.box.checked && !stepPort.box.checked) {
+          fill(msg, notice("error", t("expose.nothing")));
+          return;
+        }
+        fill(msg, null);
+        run.disabled = name.disabled = account.disabled = true;
+        for (const c of [stepDns, stepRebind, stepPort]) c.box.disabled = true;
+        fill(results);
+        if (stepDns.box.checked) {
+          const r = await api("records_add", {
+            record: { account: account.value, enabled: true, aaaa: true, a: "auto", a_unreachable: "delete" }, names: [n]
+          });
+          addResult(r.ok, r.ok ? t("expose.dns_done", { name: n }) : errText(r.error));
+        }
+        if (stepRebind.box.checked) {
+          const ok = await fritzJob(jobBox, "rebind_add", { name: n });
+          addResult(ok, t("expose.step_rebind"));
+        }
+        if (stepPort.box.checked) {
+          const ok = await fritzJob(jobBox, "sharing_add", {
+            device_id: nas.id, name: ("HTTPS " + n).slice(0, 64), protocol: "TCP",
+            external_port: port, internal_port: port, ip_versions: versions, enabled: true
+          });
+          addResult(ok, t("expose.step_port", { port: port, versions: t("fritz.versions_" + versions) }));
+        }
+        actionsRow.remove();
+        fill(msg, notice("info", t("expose.finished")),
+          el("div", { class: "actions" }, button(t("expose.to_overview"), { kind: "primary", onclick: () => show("overview") })));
+      }
+    });
+
+    const actionsRow = el("div", { class: "actions" }, button(t("common.cancel"), { onclick: () => show("overview") }), run);
+    return [
+      el("div", { class: "page-head" }, el("h1", null, t("expose.title"))),
+      el("section", { class: "panel" },
+        el("p", null, req.requester ? t("expose.intro_from", { app: req.requester }) : t("expose.intro")),
+        el("div", { class: "form" },
+          field(t("expose.name"), name, req.name ? null : t("expose.name_help")),
+          accounts.length ? field(t("expose.account"), account) : null,
+          el("fieldset", { class: "form" }, el("legend", null, t("expose.steps")),
+            el("div", null, stepDns.node, dnsNote),
+            el("div", null, stepRebind.node, rebindNote),
+            el("div", null, stepPort.node, portNote)),
+          fritzHint,
+          notice("warn", t("expose.confirm_note")),
+          jobBox, results, msg, actionsRow))
+    ];
+  }
+
   const VIEWS = {
     overview: viewOverview, records: viewRecords, accounts: viewAccounts, fritz: viewFritz,
     settings: viewSettings, log: viewLog, help: viewHelp
@@ -1179,6 +1347,16 @@
       return;
     }
     document.title = t("app.title");
-    show("overview");
+    await show("overview");
+    // Requests from other DSM apps arrive from the DSM window (see
+    // AdvancedDNS.js) once this page says it is ready.
+    window.addEventListener("message", (e) => {
+      if (e.origin !== location.origin || e.source !== window.parent) return;
+      const d = e.data;
+      if (!d || d.advdns !== "launch") return;
+      const req = exposeRequest(d.request);
+      if (req) openExpose(req);
+    });
+    if (window.parent !== window) window.parent.postMessage({ advdns: "ready" }, location.origin);
   })();
 })();

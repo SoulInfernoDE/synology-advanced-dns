@@ -177,6 +177,36 @@ der trotzdem die IPv4 einsetzt. **INWX und OVH DynHost werden nicht
 angeboten**: Ohne IPv4 in der Anfrage setzen sie einen Platzhalter (INWX:
 127.0.0.1) oder die Absenderadresse ein.
 
+## Advanced DNS aus einer anderen DSM-App öffnen
+
+Seit 0.3.0 kann eine andere DSM-App Advanced DNS bitten, einen Dienst von
+außen erreichbar zu machen. Sie öffnet Advanced DNS in derselben DSM-Sitzung:
+
+```js
+SYNO.SDS.AppLaunch("SYNO.SDS.AdvancedDNS.Application", {
+  action: "expose",          // die einzige Aktion
+  name: "app.example.com",   // optional: vollständiger Hostname
+  https_port: 443,           // optional, Standard 443
+  requester: "Meine App"     // optional, wird angezeigt
+});
+```
+
+Advanced DNS öffnet sich (oder kommt nach vorn) und zeigt die drei Schritte,
+vorausgefüllt und einzeln abwählbar: DNS-Eintrag anlegen (AAAA, A nur, solange
+die IPv4 erreichbar ist), den Namen als DNS-Rebind-Ausnahme in der FRITZ!Box
+eintragen und eine TCP-Portfreigabe von `https_port` zu dieser NAS anlegen
+(IPv6, IPv4 nur, wenn erreichbar). Geändert wird erst, wenn der Nutzer auf
+*Ausführen* klickt; die FRITZ!Box fragt eventuell selbst nach einer
+Bestätigung. Bereits erledigte Schritte werden als solche angezeigt. Eine
+unbekannte Aktion oder ein ungültiger Wert öffnet Advanced DNS ganz normal.
+Die aufrufende App bekommt keine Antwort; sie kann den Namen danach selbst
+prüfen.
+
+Ob Advanced DNS installiert und neu genug ist, erkennt eine App daran, dass
+`SYNO.SDS.Config.FnMap["SYNO.SDS.AdvancedDNS.Application"]` existiert, oder an
+der Paketversion (`AdvancedDNS`, mindestens `0.3.0`) aus `SYNO.Core.Package`
+`list`.
+
 ## Installation
 
 1. `AdvancedDNS-<Version>-noarch.spk` herunterladen.
@@ -231,7 +261,7 @@ tools/render-icons.sh         # PNG-Icons aus assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 74 Tests, Anbieter-APIs und DNS als Mock, ohne Netz
+python3 -m unittest discover -s tests -v   # 75 Tests, Anbieter-APIs und DNS als Mock, ohne Netz
 python3 tests/check_i18n.py                # Übersetzungskataloge
 python3 tests/dev_env.py 8098              # Oberfläche mit Mock-Daten auf http://127.0.0.1:8098
 ```
@@ -246,7 +276,7 @@ unbekannter Schlüssel), auch aus Python 3.8 in DSM.
 
 ## Stand und Grenzen
 
-Beta (0.2). IONOS und die FRITZ!Box-Funktionen laufen auf einer echten
+Beta (0.3). IONOS und die FRITZ!Box-Funktionen laufen auf einer echten
 DS923+ mit DSM 7.4 und einer FRITZ!Box 6690 an DS-Lite. Noch nicht getestet:
 
 - die echten APIs von Cloudflare, Hetzner, deSEC, dynv6, DuckDNS und den

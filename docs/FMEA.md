@@ -2,7 +2,7 @@
 
 *Deutsche Fassung: [FMEA.de.md](FMEA.de.md)*
 
-Scope: version 0.2.0, all providers (IONOS, Cloudflare, Hetzner, deSEC, RFC 2136, dynv6, DynDNS2, DuckDNS), DSM 7. Severity (S),
+Scope: version 0.3.0, all providers (IONOS, Cloudflare, Hetzner, deSEC, RFC 2136, dynv6, DynDNS2, DuckDNS), DSM 7. Severity (S),
 occurrence (O) and detection (D) are rated 1 (low) to 5 (high) after the
 mitigation; RPN = S × O × D. "Test" names the automated test that covers the
 mitigation (`tests/test_core.py`, `tests/test_providers.py`) or the manual check in Virtual DSM (vDSM).
@@ -47,6 +47,7 @@ mitigation (`tests/test_core.py`, `tests/test_providers.py`) or the manual check
 | 36 | Cloudflare record published through the proxy | AAAA/A point to Cloudflare, not to the NAS | Record proxied in the dashboard | New records are unproxied; proxied records are treated as disabled and never changed (status "disabled at the provider") | 3 | 2 | 1 | 6 | `test_cloudflare_proxied_left_alone` |
 | 37 | Hetzner or deSEC change half done or repeated | Record missing or changed every run | Asynchronous Hetzner actions; deSEC raises the TTL to the domain minimum | Hetzner actions are polled until success or error (60 s), errors are failures; the deSEC minimum TTL counts as the wanted TTL | 3 | 1 | 2 | 6 | `test_hetzner_failed_action`, `test_desec_raises_ttl_to_minimum` |
 | 38 | Forged or unsigned RFC 2136 answer taken as success | Record believed set although it is not | Spoofed TCP answer, server without the key | Every answer must carry a valid TSIG (key, algorithm, MAC over the request MAC, time within fudge); BADSIG/BADKEY/NOTAUTH are authentication errors | 4 | 1 | 1 | 4 | `test_roundtrip_and_tamper`, `test_unsigned_answer`, BIND 9 interop |
+| 39 | Another DSM app triggers changes | DNS record, rebind exception or port sharing the user did not want | `SYNO.SDS.AppLaunch` request with prefilled values from another app | The DSM window passes on only plain values of the action `expose`; the page checks them again (host name, port 1–65535, display text without markup, shown as text only) and opens normally when one is invalid; every step is shown and can be switched off, nothing runs without the user's click, existing records, exceptions and sharings are not added again; the FRITZ!Box may ask for its own confirmation | 4 | 1 | 1 | 4 | `test_launch_handling` (`dsm_window_test.js`), dev UI |
 
 ## Residual risks
 
