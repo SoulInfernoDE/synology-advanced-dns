@@ -613,6 +613,7 @@ class Box:
                         return v if isinstance(v, dict) else {}
             return {}
         pages, menu = obj("pages"), obj("menu")
+        self._raw_pages, self._raw_menu, self._shell = pages, menu, html
         if not pages:
             # Not plain JSON (e.g. a JavaScript object literal): pick the
             # entries by pattern instead.
@@ -640,7 +641,34 @@ class Box:
             if re.search(r"netzwerkeinstellung|network settings|rebind|netset|net_set|netsettings", text):
                 hits.append(pid)
         hits = sorted(hits)[:4]
-        return {"pages_total": len(pages),
+
+        def meta(d):
+            out = {}
+            for k, v in (d or {}).items() if isinstance(d, dict) else []:
+                out[str(k)[:40]] = v if isinstance(v, (bool, int)) else str(v)[:160]
+            return out
+        raw_p, raw_m = getattr(self, "_raw_pages", {}), getattr(self, "_raw_menu", {})
+        detail = {}
+        for pid in hits:
+            kids = [k for k, m in raw_m.items() if isinstance(m, dict) and pid in (m.get("par"), m.get("parent"))]
+            entry = raw_m.get(pid) if isinstance(raw_m.get(pid), dict) else {}
+            for key in ("sub", "tab"):
+                if isinstance(entry.get(key), dict):
+                    kids += list(entry[key])
+                elif isinstance(entry.get(key), list):
+                    kids += [str(x) for x in entry[key]]
+            detail[pid] = {"page": meta(raw_p.get(pid)), "menu": meta(entry),
+                           "children": {k: {"page": meta(raw_p.get(k)), "menu": meta(raw_m.get(k))}
+                                        for k in sorted(set(kids))[:20]}}
+        # Where the start page mentions the rebind protection or the REST API
+        # (session ids are blanked out).
+        shell = re.sub(r"\b[0-9a-f]{16}\b", "<sid>", getattr(self, "_shell", "") or "")
+        snippets = []
+        for m in re.finditer(r"rebind|api/v0", shell, re.I):
+            snippets.append(shell[max(0, m.start() - 80):m.end() + 80].replace("\n", " "))
+            if len(snippets) >= 12:
+                break
+        return {"pages_total": len(pages), "detail": detail, "snippets": snippets,
                 "net_pages": sorted("%s | %s | %s" % (pid, p["lua"] or p["js"], p["txt"]) for pid, p in pages.items()
                                     if "net" in (pid + p["lua"] + p["js"]).lower())[:60],
                 "fields": {pid: self.page_fields(pid) for pid in hits}}

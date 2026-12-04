@@ -868,7 +868,9 @@
               return;
             }
             const lines = ["pages: " + f.pages_total, "", "net pages:"].concat(f.net_pages, [""]);
-            for (const [pid, names] of Object.entries(f.fields || {})) lines.push("== " + pid, ...names, "");
+            for (const [pid, d] of Object.entries(f.detail || {})) lines.push("== detail " + pid, JSON.stringify(d, null, 1), "");
+            if ((f.snippets || []).length) lines.push("== snippets", ...f.snippets, "");
+            for (const [pid, names] of Object.entries(f.fields || {})) lines.push("== fields " + pid, ...names, "");
             if (!Object.keys(f.fields || {}).length) lines.push(t("fritz.fields_none"));
             fill(fieldsBox, el("p", { class: "help" }, t("fritz.fields_help")), el("pre", { class: "log" }, lines.join("\n")));
           }

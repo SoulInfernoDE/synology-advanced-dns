@@ -714,9 +714,23 @@ class FritzTests(unittest.TestCase):
         self.assertIn("data.dnsRebind.exceptions", d["fields"]["netSet2"])
         self.assertIn("netSet2 | net/network_settings.lua | Netzwerkeinstellungen", d["net_pages"])
         self.assertNotIn("secret.example", json.dumps(d))
+        self.assertEqual(d["detail"]["netSet2"]["page"], {"lua": "net/network_settings.lua"})
+        self.assertEqual(d["detail"]["netSet2"]["menu"]["par"], "net")
+
         _, r = cgi_call({"action": "fritz_fields"})
         self.assertTrue(r["ok"], r)
         self.assertEqual(r["pages_total"], 3)
+
+    def test_diagnosis_blanks_session_ids(self):
+        b = self.box()
+        b.web.shell = lambda: ('main.init({"sid":"0123456789abcdef","pages":{"netSet":{"vue":"netSettings"}},'
+                               '"menu":{"netSet":{"txt":"Netzwerkeinstellungen"},"dnsRebind":{"par":"netSet",'
+                               '"txt":"DNS-Rebind"}}}); fetch("/api/v0/generic/rebind?sid=0123456789abcdef")')
+        d = b.diagnose_network_page()
+        self.assertEqual(d["detail"]["netSet"]["page"], {"vue": "netSettings"})
+        self.assertIn("dnsRebind", d["detail"]["netSet"]["children"])
+        self.assertTrue(d["snippets"])
+        self.assertNotIn("0123456789abcdef", json.dumps(d))
 
     def test_page_list_from_object_literal(self):
         from advdns import fritz
