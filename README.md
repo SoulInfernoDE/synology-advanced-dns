@@ -4,7 +4,9 @@
   <img src="assets/icon.svg" width="128" alt="Advanced DNS logo">
 </p>
 
-[Deutsche Version](README.de.md)
+<p align="center">
+  <a href="README.de.md">Deutsche Version</a>
+</p>
 
 A clean dynamic DNS updater for Synology DSM 7, built for today's lines:
 **IPv6 first, and never an IPv4 that nobody can reach.**

@@ -4,7 +4,9 @@
   <img src="assets/icon.svg" width="128" alt="Logo von Advanced DNS">
 </p>
 
-[English version](README.md)
+<p align="center">
+  <a href="README.md">English version</a>
+</p>
 
 Ein sauberer DynDNS-Updater für Synology DSM 7, gebaut für heutige Anschlüsse:
 **IPv6 zuerst, und nie eine IPv4, die niemand erreichen kann.**
