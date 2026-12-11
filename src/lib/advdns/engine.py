@@ -23,6 +23,10 @@ from .providers import ProviderError, get_provider
 
 BACKOFF_MAX = 3600
 BACKOFF_FATAL = 6 * 3600
+# Errors that concern the whole account, not one record: after one of them
+# the other records of the account are not sent to the provider again in the
+# same run (they get the same error and wait time).
+ACCOUNT_WIDE = ("server_error", "network", "rate_limited", "auth_failed", "no_api_key")
 
 
 class Busy(Exception):
@@ -239,6 +243,7 @@ def run(force=False, only=None):
         net = probe_network(cfg, st, dev)
         accounts = {a["id"]: a for a in cfg["accounts"]}
         provs = {}
+        down = {}  # account id -> account-wide error seen in this run
         summary = {"t": int(now), "ok": 0, "changed": 0, "errors": 0, "skipped": 0}
         known = set()
         res = resolvers(s, dev) if s.get("dns_check") else (None, None, None)
@@ -283,6 +288,8 @@ def run(force=False, only=None):
                 try:
                     if prov_error is not None:
                         raise prov_error
+                    if rec["account"] in down:
+                        raise down[rec["account"]]
                     apply_one(prov, rec, rtype, action, value, ts, s, force, now)
                     if ts.get("fails"):
                         log.info("record_recovered", name=rec["name"], type=rtype)
@@ -295,11 +302,15 @@ def run(force=False, only=None):
                         summary["changed"] += 1
                 except ProviderError as e:
                     first = not ts.get("fails")
+                    reused = down.get(rec["account"]) is e
+                    if e.code in ACCOUNT_WIDE and not reused:
+                        down[rec["account"]] = e
                     _backoff(ts, e, now)
                     ts.update({"status": "error", "error": e.code, "detail": e.detail})
                     summary["errors"] += 1
-                    log.error("record_failed", name=rec["name"], type=rtype, error=e.code,
-                              detail=e.detail or None, retry_in=int(ts["next_try"] - now))
+                    if not reused:  # the first error of the account is enough in the log
+                        log.error("record_failed", name=rec["name"], type=rtype, error=e.code,
+                                  detail=e.detail or None, retry_in=int(ts["next_try"] - now))
                     if first:
                         log.notify("update_failed", s["notify"])
                 finally:

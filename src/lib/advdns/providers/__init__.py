@@ -34,6 +34,22 @@ class ProviderError(Exception):
         self.detail = detail
 
 
+def parse_retry_after(value):
+    """Seconds from a Retry-After header (seconds or HTTP date), else None."""
+    v = str(value or "").strip()
+    if not v:
+        return None
+    if v.isdigit():
+        return int(v)
+    try:
+        import email.utils
+        import time
+        when = email.utils.parsedate_to_datetime(v)
+        return max(0, int(when.timestamp() - time.time()))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 class Record:
     def __init__(self, rid, name, rtype, content, ttl, disabled=False):
         self.id = rid

@@ -48,8 +48,9 @@ den A-Eintrag weg oder entfernt ihn.
   gemessen: 0 Bytes auf die Platten über mehrere ruhige Prüfintervalle. Die
   Prüfungen selbst nutzen nur das Netzwerk.
 - **Wiederholungen mit Backoff** (1 → 60 Minuten, `Retry-After` wird
-  beachtet; 6 Stunden bei abgelehntem Schlüssel) und DSM-Benachrichtigungen
-  bei Fehlern und Entfernungen.
+  beachtet, höchstens eine fehlschlagende Anfrage pro Konto und Lauf;
+  6 Stunden bei abgelehntem Schlüssel) und DSM-Benachrichtigungen bei Fehlern
+  und Entfernungen.
 - **Status und Protokoll in DSM**: Übersicht über Verbindung und jeden
   Eintrag, verständliches Ereignisprotokoll, „Jetzt aktualisieren“.
 - **Mehrere Namen pro Konto**, mehrere Konten. Das Formular für neue
@@ -250,6 +251,7 @@ src/lib/advdns/               Logik, Adresserkennung, Anbieter
 src/ui/                       DSM-App (index.html, app.js, api.cgi, i18n)
 package/                      SPK-Skripte, Icons, Beschreibungen, Deinstallationsdialog
 tests/                        Unit-/Integrationstests, Mock-Server, Dev-Oberfläche
+tools/                        nur lesende Diagnose auf einer NAS (advdns-diag.sh, maskierte Ausgabe)
 docs/FMEA.de.md               Fehlermöglichkeits- und Einflussanalyse
 ```
 
@@ -263,7 +265,7 @@ tools/render-icons.sh         # PNG-Icons aus assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 75 Tests, Anbieter-APIs und DNS als Mock, ohne Netz
+python3 -m unittest discover -s tests -v   # 77 Tests, Anbieter-APIs und DNS als Mock, ohne Netz
 python3 tests/check_i18n.py                # Übersetzungskataloge
 python3 tests/dev_env.py 8098              # Oberfläche mit Mock-Daten auf http://127.0.0.1:8098
 ```

@@ -329,6 +329,20 @@ class CgiAccountTests(unittest.TestCase):
 
 
 
+class RetryAfterTests(unittest.TestCase):
+    def test_parse(self):
+        import email.utils
+        import time
+        from advdns.providers import parse_retry_after
+        self.assertEqual(parse_retry_after("63"), 63)
+        self.assertIsNone(parse_retry_after(""))
+        self.assertIsNone(parse_retry_after(None))
+        self.assertIsNone(parse_retry_after("soon"))
+        later = email.utils.formatdate(time.time() + 120, usegmt=True)
+        self.assertTrue(100 <= parse_retry_after(later) <= 120)
+        self.assertEqual(parse_retry_after(email.utils.formatdate(time.time() - 50, usegmt=True)), 0)
+
+
 class DsmWindowTests(unittest.TestCase):
     """Launch requests from other DSM apps (src/ui/AdvancedDNS.js); needs node."""
 

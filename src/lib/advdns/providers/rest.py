@@ -3,7 +3,7 @@
 import urllib.parse
 
 from .. import http
-from . import ProviderError
+from . import ProviderError, parse_retry_after
 
 
 def call(base, method, path, headers, body=None, timeout=30):
@@ -26,12 +26,11 @@ def raise_for(status, method, path, code="", retry_after=None):
     if status == 404:
         raise ProviderError("not_found", retry=False, detail=detail)
     if status == 429:
-        ra = str(retry_after or "")
-        raise ProviderError("rate_limited", retry_after=int(ra) if ra.isdigit() else None, detail=detail)
+        raise ProviderError("rate_limited", retry_after=parse_retry_after(retry_after), detail=detail)
     if status in (400, 409, 422):
         raise ProviderError("rejected", retry=False, detail=detail)
     if status >= 500:
-        raise ProviderError("server_error", detail=detail)
+        raise ProviderError("server_error", retry_after=parse_retry_after(retry_after), detail=detail)
     raise ProviderError("http_%d" % status, detail=detail)
 
 

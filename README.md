@@ -43,8 +43,9 @@ detects this and leaves the A record out, or removes it.
   new address, a status or an error). Measured in Virtual DSM: 0 bytes
   written to the disks over several quiet check intervals. Checks themselves
   only use the network.
-- **Retries with backoff** (1 → 60 minutes, `Retry-After` honoured; 6 hours
-  for a rejected key) and DSM notifications on errors and removals.
+- **Retries with backoff** (1 → 60 minutes, `Retry-After` honoured, at most
+  one failing request per account and run; 6 hours for a rejected key) and
+  DSM notifications on errors and removals.
 - **Status and log in DSM**: overview of the connection and every record,
   readable event log, "Update now".
 - **Several names per account**, several accounts. The form for new records
@@ -232,6 +233,7 @@ src/lib/advdns/               engine, address detection, providers
 src/ui/                       DSM app (index.html, app.js, api.cgi, i18n)
 package/                      SPK scripts, icons, descriptions, uninstall dialog
 tests/                        unit/integration tests, mock server, dev UI
+tools/                        read-only diagnosis on a NAS (advdns-diag.sh, masked output)
 docs/FMEA.md                  failure mode and effects analysis
 ```
 
@@ -245,7 +247,7 @@ tools/render-icons.sh         # PNG icons from assets/icon.svg
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -v   # 75 tests, mock provider APIs and DNS, no network
+python3 -m unittest discover -s tests -v   # 77 tests, mock provider APIs and DNS, no network
 python3 tests/check_i18n.py                # translation catalogs
 python3 tests/dev_env.py 8098              # UI with mock data on http://127.0.0.1:8098
 ```

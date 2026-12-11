@@ -40,6 +40,7 @@ STATE = {
     "wan": "",
     "wan_status": "Connected",
     "fail": {},
+    "fail_headers": {},
     "calls": [],
     "rebind": False,
     "dslite": None,
@@ -76,12 +77,14 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _send(self, status, body=None, ctype="application/json"):
+    def _send(self, status, body=None, ctype="application/json", headers=None):
         data = b"" if body is None else (body if isinstance(body, bytes) else
                                          (body.encode() if isinstance(body, str) else json.dumps(body).encode()))
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
@@ -101,7 +104,8 @@ class H(BaseHTTPRequestHandler):
             for k, st in STATE["fail"].items():
                 m, prefix = k.split(" ", 1)
                 if m == method and u.path.startswith(prefix):
-                    return self._send(st, [{"code": "MOCK_FAILURE"}])
+                    STATE["calls"].append("FAILED %s %s" % (method, u.path))
+                    return self._send(st, [{"code": "MOCK_FAILURE"}], headers=STATE.get("fail_headers"))
             if u.path == "/echo/ipv4":
                 return self._send(200, STATE["echo4"] or "", "text/plain")
             if u.path == "/echo/ipv6":

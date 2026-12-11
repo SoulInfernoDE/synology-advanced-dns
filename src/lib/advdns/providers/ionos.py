@@ -20,7 +20,7 @@ documented, so it cannot guarantee that no unreachable IPv4 is published.
 import urllib.parse
 
 from .. import http
-from . import Provider, ProviderError, Record
+from . import Provider, ProviderError, Record, parse_retry_after
 
 API = "https://api.hosting.ionos.com/dns"
 
@@ -68,13 +68,14 @@ class IonosProvider(Provider):
         if r.status == 404:
             raise ProviderError("not_found", retry=False, detail=detail)
         if r.status == 429:
-            ra = r.headers.get("retry-after", "")
-            raise ProviderError("rate_limited", retry_after=int(ra) if ra.isdigit() else None,
+            raise ProviderError("rate_limited", retry_after=parse_retry_after(r.headers.get("retry-after")),
                                 detail=detail)
         if r.status in (400, 422):
             raise ProviderError("rejected", retry=False, detail=detail)
         if r.status >= 500:
-            raise ProviderError("server_error", detail=detail)
+            # IONOS sends Retry-After with its "temporarily unavailable" page.
+            raise ProviderError("server_error", retry_after=parse_retry_after(r.headers.get("retry-after")),
+                                detail=detail)
         raise ProviderError("http_%d" % r.status, detail=detail)
 
     # --- Zones --------------------------------------------------------------

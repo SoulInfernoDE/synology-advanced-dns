@@ -358,6 +358,26 @@ class EngineTests(unittest.TestCase):
         engine.run(force=True)
         self.assertEqual(self.by_type()["AAAA"], [NAS6])
 
+    def test_server_error_once_per_account_and_retry_after(self):
+        # A second record of the same account: after IONOS fails once, it is
+        # not asked again in this run, and its Retry-After is honoured.
+        cfg = store.load_config()
+        cfg["records"].append(dict(store.RECORD_DEFAULTS, id="rec000000002", account="acc000000001",
+                                   name="other.example.com"))
+        store.save_config(cfg)
+        self.mock(fail={"GET /dns/v1/zones": 500}, fail_headers={"Retry-After": "300"}, calls=[])
+        engine.run()
+        self.mock(fail={}, fail_headers={})
+        calls = [c for c in self.mock()["calls"] if "/dns/v1/zones" in c]
+        self.assertEqual(calls, ["FAILED GET /dns/v1/zones"])
+        st = store.load_state()["records"]
+        for rid in ("rec000000001", "rec000000002"):
+            for t in ("AAAA",):
+                self.assertEqual(st[rid][t]["error"], "server_error")
+                self.assertEqual(st[rid][t]["next_try"] - st[rid][t]["checked"], 300)
+        evs = [e for e in log.tail() if e["ev"] == "record_failed"]
+        self.assertEqual(len(evs), 1)
+
     def test_rate_limit(self):
         self.mock(fail={"GET /dns/v1/zones": 429})
         engine.run()
