@@ -70,7 +70,26 @@ for r in st.get("records", []) or []:
         parts = n.split(".")
         if len(parts) >= 2:
             secret_names.add(".".join(parts[-2:]))
-fritz = (st.get("settings") or {})
+# Login names (FRITZ!Box user, DynDNS user, TSIG key name) count as secrets too.
+USER_KEYS = ("user", "username", "key_name", "fritz_user")
+
+def collect_users(obj):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in USER_KEYS and isinstance(v, str) and len(v) >= 2:
+                secret_names.add(v.lower())
+            else:
+                collect_users(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            collect_users(v)
+
+collect_users(st)
+for ln in files.get("log", "").splitlines():
+    try:
+        collect_users(json.loads(ln))
+    except ValueError:
+        pass
 ALLOW = ("ionos.com", "ionos.de", "google.com", "cloudflare.com", "example.com", "example.org", "example.net",
          "one.one.one.one", "ipify.org", "icanhazip.com", "ident.me", "github.com", "synology.com")
 DOMAIN = re.compile(r"(?<![\w@.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(?![\w-])", re.I)
